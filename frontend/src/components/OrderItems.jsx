@@ -134,8 +134,9 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
     return m
   }, [directLines])
 
-  const kitAv = (kid) => availability.kits?.[kid]?.available ?? 0
-  const eqInv = (eid) => availability.equipment?.[eid] || {}
+  // בלי תאריכים אין חישוב זמינות — לא חוסמים במסך (השרת אוכף כשיש תאריכים)
+  const kitAv = (kid) => hasDates ? (availability.kits?.[kid]?.available ?? 0) : 1
+  const eqInv = (eid) => hasDates ? (availability.equipment?.[eid] || {}) : {}
   const eqAv = (e) => eqInv(e.id).available ?? e.quantity ?? 0
   const eqLimited = (e) => !!e.is_key_product || (eqInv(e.id).in_kits ?? 0) > 0
   const ownQty = (eid) => (directByEq[eid] || []).reduce((s, x) => s + (x.quantity || 0), 0)
@@ -159,9 +160,20 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
 
   // ---------- פעולות ----------
   const setKitInOrder = (kid, want) => run(async () => {
-    const inOrder = !!kitLines[kid]
-    if (want && !inOrder) await ordersAPI.addItem(id, { kit_id: kid, quantity: 1 })
-    if (!want && inOrder) await ordersAPI.removeKit(id, kid)
+    const lines = kitLines[kid]
+    if (want && !lines) { await ordersAPI.addItem(id, { kit_id: kid, quantity: 1 }); return }
+    if (want && lines) {  // ערכה שנוספה ישר ל"יצא" (הוזמן 0) — מסמנים גם הוזמן
+      for (const l of lines) if (!(l.quantity > 0)) await ordersAPI.updateItem(id, l.id, { quantity: Math.max(l.quantity_issued || 0, 1) })
+      return
+    }
+    if (!want && lines) {
+      // אם כבר יצא משהו — לא מוחקים, רק מאפסים "הוזמן" (כדי לא לאבד את סימון היציאה)
+      if (isAdmin && lines.some(l => (l.quantity_issued || 0) > 0)) {
+        for (const l of lines) await ordersAPI.updateItem(id, l.id, { quantity: 0 })
+      } else {
+        await ordersAPI.removeKit(id, kid)
+      }
+    }
   })
   // סטודנט: כמות של קבוצת ערכות (אותו שם תצוגה) — מוסיף/מסיר ערכות ספציפיות
   const setKitGroupQty = (members, n) => run(async () => {

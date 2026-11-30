@@ -6,7 +6,7 @@ import json
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 from typing import Optional, List
-from datetime import datetime
+from datetime import datetime, timezone
 from database import get_db
 from auth import get_current_user, require_admin
 from services import log_activity, notify
@@ -49,7 +49,16 @@ def _serialize_crew(crew_list):
     return json.dumps([m.model_dump() if hasattr(m, 'model_dump') else m for m in crew_list], ensure_ascii=False)
 
 
+def _naive(dt: Optional[datetime]) -> Optional[datetime]:
+    """תאריכים במסד נשמרים כ-UTC בלי אזור זמן. הדפדפן שולח ISO עם Z —
+    ממירים ל-UTC נאיבי כדי שהשוואות לא יקרסו (offset-naive vs offset-aware)."""
+    if dt is not None and dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
 def _overlaps(order: models.Order, start: datetime, end: datetime, now: datetime) -> bool:
+    start, end = _naive(start), _naive(end)
     o_start = order.loan_date or order.requested_at or now
     o_end = order.due_date or o_start
     return start <= o_end and end >= o_start
@@ -73,11 +82,138 @@ def _blocked_units(it: models.OrderItem) -> int:
 
 def _kit_reserved_units(equipment_id: int, db: Session) -> int:
     """כמה יחידות מהפריט שמורות לערכות פעילות (כל ערכה = ערכה פיזית אחת)."""
-    rows = db.query(models.KitItem).join(models.Kit, models.KitItem.kit_id == models.Kit.id).filter(
+    rows = db.query(models.KitItem.quantity_needed).join(models.Kit, models.KitItem.kit_id == models.Kit.id).filter(
         models.KitItem.equipment_id == equipment_id,
         models.Kit.active == True,
     ).all()
-    return sum((ki.quantity_needed or 1) for ki in rows)
+    return sum((q or 1) for (q,) in rows)
+
+
+def _units(status: str, q, issued, returned) -> int:
+    """כמו _blocked_units אבל על ערכים גולמיים (לחישוב מרוכז)."""
+    q = q if q is not None else 1
+    if status in RESERVES_FULL_STATUSES:
+        return max(q, issued or 0)
+    if status in RESERVES_ISSUED_STATUSES:
+        base = issued if issued else q
+        return max(0, base - (returned or 0))
+    return 0
+
+
+_EMPTY_POOL = {"total": 0, "in_kits": 0, "reserved": 0, "checked_out": 0, "available": 0, "kit_side_available": 0}
+
+
+def _availability_snapshot(
+    db: Session,
+    start: Optional[datetime] = None,
+    end: Optional[datetime] = None,
+    exclude_order_item_id: Optional[int] = None,
+    exclude_order_id: Optional[int] = None,
+    eq_ids=None,
+    kit_ids=None,
+) -> dict:
+    """חישוב זמינות מרוכז — מעט שאילתות לכל המלאי (במקום כמה שאילתות לכל פריט).
+    מחזיר {"eq": {id: pools}, "kits": {id: 0/1}}.
+    pools: total / in_kits / reserved / checked_out /
+           available (ניתן להזמין לבד) / kit_side_available (פנוי במאגר הערכות).
+    """
+    now = datetime.utcnow()
+    start = _naive(start) or now
+    end = _naive(end) or start
+    relevant = list(RESERVES_FULL_STATUSES | RESERVES_ISSUED_STATUSES)
+
+    # ערכות: חלקים (רק פריטי מלאי), ושריון ליחידות שבערכות פעילות
+    kit_rows = db.query(models.KitItem.kit_id, models.KitItem.equipment_id, models.KitItem.quantity_needed, models.Kit.active) \
+        .join(models.Kit, models.KitItem.kit_id == models.Kit.id).all()
+    parts_all, has_items, kit_reserved = {}, set(), {}
+    for kid, eid, need, active in kit_rows:
+        has_items.add(kid)
+        if eid:
+            parts_all.setdefault(kid, []).append((eid, need or 1))
+            if active:
+                kit_reserved[eid] = kit_reserved.get(eid, 0) + (need or 1)
+
+    want_eq = None
+    if eq_ids is not None or kit_ids is not None:
+        want_eq = set(eq_ids or [])
+        for k in (kit_ids or []):
+            want_eq |= {e for e, _ in parts_all.get(k, [])}
+
+    eq_q = db.query(models.Equipment.id, models.Equipment.quantity, models.Equipment.active)
+    if want_eq is not None:
+        eq_q = eq_q.filter(models.Equipment.id.in_(list(want_eq) or [-1]))
+    eq_info = {i: (q or 0, a) for i, q, a in eq_q.all()}
+
+    acc = {}  # eid -> [direct, kit_block, reserved, checked_out]
+    booked_kits = set()
+    lines = db.query(
+        models.OrderItem.id, models.OrderItem.order_id, models.OrderItem.equipment_id, models.OrderItem.kit_id,
+        models.OrderItem.from_kit_id, models.OrderItem.quantity, models.OrderItem.quantity_issued,
+        models.OrderItem.quantity_returned, models.Order.status, models.Order.loan_date, models.Order.due_date,
+        models.Order.requested_at,
+    ).join(models.Order, models.OrderItem.order_id == models.Order.id).filter(models.Order.status.in_(relevant)).all()
+    for (lid, oid, eid, kid, fkid, q, iss, ret, st, ld, dd, ra) in lines:
+        if (exclude_order_item_id and lid == exclude_order_item_id) or (exclude_order_id and oid == exclude_order_id):
+            continue
+        o_start = ld or ra or now
+        o_end = dd or o_start
+        if not (start <= o_end and end >= o_start):
+            continue
+        u = _units(st, q, iss, ret)
+        if not u:
+            continue
+        full = st in RESERVES_FULL_STATUSES
+        if eid:
+            if fkid:
+                booked_kits.add(fkid)
+            if want_eq is not None and eid not in want_eq:
+                continue
+            a = acc.setdefault(eid, [0, 0, 0, 0])
+            if fkid:
+                a[1] += u
+            else:
+                a[0] += u
+            a[2 if full else 3] += u
+        elif kid:  # שורת ערכה ישנה שלא נפרסה
+            for peid, need in parts_all.get(kid, []):
+                if want_eq is not None and peid not in want_eq:
+                    continue
+                a = acc.setdefault(peid, [0, 0, 0, 0])
+                a[1] += need * u
+                a[2 if full else 3] += need * u
+
+    eq_out = {}
+    for eid, (total, active) in eq_info.items():
+        if not active:
+            eq_out[eid] = dict(_EMPTY_POOL)
+            continue
+        direct, kblock, reserved, checked = acc.get(eid, [0, 0, 0, 0])
+        in_kits = min(total, kit_reserved.get(eid, 0))
+        standalone = total - in_kits
+        overflow = max(0, direct - standalone)
+        eq_out[eid] = {
+            "total": total, "in_kits": in_kits, "reserved": reserved, "checked_out": checked,
+            "available": max(0, standalone - direct),
+            "kit_side_available": max(0, in_kits - kblock - overflow),
+        }
+
+    kit_q = db.query(models.Kit.id, models.Kit.active)
+    if kit_ids is not None:
+        kit_q = kit_q.filter(models.Kit.id.in_(list(kit_ids) or [-1]))
+    kits_out = {}
+    for kid, active in kit_q.all():
+        if not active or kid not in has_items or kid in booked_kits:
+            kits_out[kid] = 0
+            continue
+        av = 1
+        for peid, need in parts_all.get(kid, []):
+            p = eq_out.get(peid)
+            if p is None or not eq_info.get(peid, (0, False))[1]:
+                av = 0
+                break
+            av = min(av, p["kit_side_available"] // need)
+        kits_out[kid] = max(0, av)
+    return {"eq": eq_out, "kits": kits_out}
 
 
 def _equipment_pools(
@@ -88,83 +224,9 @@ def _equipment_pools(
     exclude_order_item_id: Optional[int] = None,
     exclude_order_id: Optional[int] = None,
 ) -> dict:
-    """חלוקת המלאי של פריט לשני מאגרים:
-    - מאגר ערכות  = היחידות ששייכות לערכות (ניתנות להשאלה רק דרך הערכה)
-    - מאגר בודד   = כל השאר (total - kit_reserved) — ניתן להשאלה ישירה
-    מחזיר גם את החסימות לפי מקור (דרך ערכה / ישיר) וסטטוס.
-    """
-    eq = db.query(models.Equipment).filter(models.Equipment.id == equipment_id).first()
-    empty = {"total": 0, "in_kits": 0, "reserved": 0, "checked_out": 0,
-             "available": 0, "kit_side_available": 0}
-    if not eq or not eq.active:
-        return empty
-    now = datetime.utcnow()
-    start = start or now
-    end = end or start
-    total = eq.quantity or 0
-    in_kits = min(total, _kit_reserved_units(equipment_id, db))
-
-    relevant = list(RESERVES_FULL_STATUSES | RESERVES_ISSUED_STATUSES)
-    direct_block = 0
-    kit_block = 0
-    reserved = 0
-    checked_out = 0
-
-    # שורות ציוד (כולל שורות שנפרסו מערכה — from_kit_id)
-    lines = db.query(models.OrderItem).join(models.Order).filter(
-        models.OrderItem.equipment_id == equipment_id,
-        models.Order.status.in_(relevant),
-    ).all()
-    for it in lines:
-        if exclude_order_item_id and it.id == exclude_order_item_id:
-            continue
-        if exclude_order_id and it.order_id == exclude_order_id:
-            continue
-        if not _overlaps(it.order, start, end, now):
-            continue
-        u = _blocked_units(it)
-        if not u:
-            continue
-        if it.from_kit_id:
-            kit_block += u
-        else:
-            direct_block += u
-        if it.order.status in RESERVES_FULL_STATUSES:
-            reserved += u
-        else:
-            checked_out += u
-
-    # תאימות אחורה: שורות ערכה ישנות (kit_id) שלא נפרסו
-    legacy = db.query(models.OrderItem).join(models.Order).filter(
-        models.OrderItem.kit_id != None,
-        models.Order.status.in_(relevant),
-    ).options(joinedload(models.OrderItem.kit).joinedload(models.Kit.items)).all()
-    for it in legacy:
-        if not it.kit or (exclude_order_item_id and it.id == exclude_order_item_id):
-            continue
-        if exclude_order_id and it.order_id == exclude_order_id:
-            continue
-        contains = next((ki for ki in it.kit.items if ki.equipment_id == equipment_id), None)
-        if not contains or not _overlaps(it.order, start, end, now):
-            continue
-        u = (contains.quantity_needed or 1) * _blocked_units(it)
-        kit_block += u
-        if it.order.status in RESERVES_FULL_STATUSES:
-            reserved += u
-        else:
-            checked_out += u
-
-    standalone_pool = total - in_kits
-    # חריגה של הזמנות ישירות מעבר למאגר הבודד (נתונים ישנים) נאכלת ממאגר הערכות
-    direct_overflow = max(0, direct_block - standalone_pool)
-    return {
-        "total": total,
-        "in_kits": in_kits,
-        "reserved": reserved,
-        "checked_out": checked_out,
-        "available": max(0, standalone_pool - direct_block),
-        "kit_side_available": max(0, in_kits - kit_block - direct_overflow),
-    }
+    """חלוקת המלאי של פריט: מאגר ערכות (רק דרך ערכה) ומאגר בודד (total - בערכות)."""
+    snap = _availability_snapshot(db, start, end, exclude_order_item_id, exclude_order_id, eq_ids=[equipment_id])
+    return snap["eq"].get(equipment_id, dict(_EMPTY_POOL))
 
 
 def _equipment_available_in_range(
@@ -188,33 +250,9 @@ def _kit_available_in_range(
     exclude_order_item_id: Optional[int] = None,
     exclude_order_id: Optional[int] = None,
 ) -> int:
-    """כמה עותקים של הערכה זמינים בטווח (בפועל 0 או 1 — כל ערכה היא ערכה פיזית אחת).
-    = min על פני החלקים של (מאגר הערכות הפנוי // כמות נדרשת), ולא יותר מ-1."""
-    kit = db.query(models.Kit).filter(models.Kit.id == kit_id).first()
-    if not kit or not kit.active or not kit.items:
-        return 0
-    now = datetime.utcnow()
-    start = start or now
-    end = end or start
-    # האם הערכה עצמה כבר מוזמנת בטווח?
-    booked = db.query(models.OrderItem).join(models.Order).filter(
-        models.OrderItem.from_kit_id == kit_id,
-        models.Order.status.in_(list(RESERVES_FULL_STATUSES | RESERVES_ISSUED_STATUSES)),
-    ).all()
-    booked_orders = {it.order_id for it in booked
-                     if it.id != exclude_order_item_id and it.order_id != exclude_order_id
-                     and _overlaps(it.order, start, end, now) and _blocked_units(it)}
-    if booked_orders:
-        return 0
-    min_av = 1
-    for ki in kit.items:
-        if not ki.equipment_id:
-            continue  # פריט טקסט חופשי — לא נספר במלאי
-        if not ki.equipment or not ki.equipment.active:
-            return 0
-        pools = _equipment_pools(ki.equipment_id, db, start, end, exclude_order_item_id, exclude_order_id)
-        min_av = min(min_av, pools["kit_side_available"] // (ki.quantity_needed or 1))
-    return max(0, min_av)
+    """כמה עותקים של הערכה זמינים בטווח (0 או 1 — כל ערכה היא ערכה פיזית אחת)."""
+    snap = _availability_snapshot(db, start, end, exclude_order_item_id, exclude_order_id, kit_ids=[kit_id])
+    return snap["kits"].get(kit_id, 0)
 
 
 def _can_edit(order: models.Order, user: models.User) -> bool:
@@ -329,12 +367,12 @@ def check_availability(
     """בודק זמינות + פירוט מלאי לכל הציוד וכל הערכות בטווח התאריכים.
     מחזיר {equipment: {id: {total, reserved, checked_out, available}}, kits: {id: {available}}}.
     """
-    equipment_av = {}
-    for eq in db.query(models.Equipment).filter(models.Equipment.active == True).all():
-        equipment_av[eq.id] = _equipment_breakdown_in_range(eq.id, db, start=start, end=end)
-    kits_av = {}
-    for k in db.query(models.Kit).filter(models.Kit.active == True).all():
-        kits_av[k.id] = {"available": _kit_available_in_range(k.id, db, start=start, end=end)}
+    snap = _availability_snapshot(db, start, end)
+    active_eq = {i for (i,) in db.query(models.Equipment.id).filter(models.Equipment.active == True).all()}
+    active_kits = {i for (i,) in db.query(models.Kit.id).filter(models.Kit.active == True).all()}
+    keys = ("total", "in_kits", "reserved", "checked_out", "available")
+    equipment_av = {i: {k: p[k] for k in keys} for i, p in snap["eq"].items() if i in active_eq}
+    kits_av = {i: {"available": v} for i, v in snap["kits"].items() if i in active_kits}
     return {"equipment": equipment_av, "kits": kits_av, "start": start, "end": end}
 
 
@@ -346,9 +384,10 @@ def inventory_now(
     """פירוט מלאי לפי הזמן הנוכחי — לתצוגה בעמוד ניהול ציוד.
     מחזיר {equipment: {id: {total, reserved, checked_out, available}}}."""
     now = datetime.utcnow()
-    equipment_av = {}
-    for eq in db.query(models.Equipment).filter(models.Equipment.active == True).all():
-        equipment_av[eq.id] = _equipment_breakdown_in_range(eq.id, db, start=now, end=now)
+    snap = _availability_snapshot(db, now, now)
+    active_eq = {i for (i,) in db.query(models.Equipment.id).filter(models.Equipment.active == True).all()}
+    keys = ("total", "in_kits", "reserved", "checked_out", "available")
+    equipment_av = {i: {k: p[k] for k in keys} for i, p in snap["eq"].items() if i in active_eq}
     return {"equipment": equipment_av, "now": now}
 
 

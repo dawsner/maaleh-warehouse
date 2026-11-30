@@ -396,7 +396,7 @@ class CheckOutRequest(BaseModel):
 
 
 class StudyYearIn(BaseModel):
-    name: str
+    name: Optional[str] = None
     sort_order: Optional[int] = None
     active: Optional[bool] = None
 

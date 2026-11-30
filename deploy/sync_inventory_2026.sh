@@ -753,6 +753,7 @@ p6pt6kT3B1mHSDXwp7/+F2Znblv0tAYA
 """
 data = json.loads(gzip.decompress(base64.b64decode("".join(B.split()))).decode())
 shutil.copy2("warehouse.db", "warehouse.db.before-sync-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
+import main  # מריץ את עדכוני מבנה המסד (מיגרציות) לפני הסנכרון
 from database import SessionLocal
 import models
 db = SessionLocal()

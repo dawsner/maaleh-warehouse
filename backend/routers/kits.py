@@ -151,9 +151,10 @@ def get_bulk_availability(
     """
     kits = db.query(models.Kit).filter(models.Kit.active == True).all()
     result = {}
-    from routers.orders import _kit_available_in_range
+    from routers.orders import _availability_snapshot
+    snap = _availability_snapshot(db)
     for kit in kits:
-        count = _kit_available_in_range(kit.id, db)
+        count = snap["kits"].get(kit.id, 0)
         result[kit.id] = {"is_available": count > 0, "count_available": count}
     return result
 
