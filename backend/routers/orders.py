@@ -85,6 +85,7 @@ def _equipment_pools(
     start: Optional[datetime] = None,
     end: Optional[datetime] = None,
     exclude_order_item_id: Optional[int] = None,
+    exclude_order_id: Optional[int] = None,
 ) -> dict:
     """חלוקת המלאי של פריט לשני מאגרים:
     - מאגר ערכות  = היחידות ששייכות לערכות (ניתנות להשאלה רק דרך הערכה)
@@ -116,6 +117,8 @@ def _equipment_pools(
     for it in lines:
         if exclude_order_item_id and it.id == exclude_order_item_id:
             continue
+        if exclude_order_id and it.order_id == exclude_order_id:
+            continue
         if not _overlaps(it.order, start, end, now):
             continue
         u = _blocked_units(it)
@@ -137,6 +140,8 @@ def _equipment_pools(
     ).options(joinedload(models.OrderItem.kit).joinedload(models.Kit.items)).all()
     for it in legacy:
         if not it.kit or (exclude_order_item_id and it.id == exclude_order_item_id):
+            continue
+        if exclude_order_id and it.order_id == exclude_order_id:
             continue
         contains = next((ki for ki in it.kit.items if ki.equipment_id == equipment_id), None)
         if not contains or not _overlaps(it.order, start, end, now):
@@ -168,9 +173,10 @@ def _equipment_available_in_range(
     start: Optional[datetime] = None,
     end: Optional[datetime] = None,
     exclude_order_item_id: Optional[int] = None,
+    exclude_order_id: Optional[int] = None,
 ) -> int:
     """כמה יחידות מהפריט זמינות להזמנה *כפריט בודד* (לא דרך ערכה) בטווח."""
-    return _equipment_pools(equipment_id, db, start, end, exclude_order_item_id)["available"]
+    return _equipment_pools(equipment_id, db, start, end, exclude_order_item_id, exclude_order_id)["available"]
 
 
 def _kit_available_in_range(
@@ -179,6 +185,7 @@ def _kit_available_in_range(
     start: Optional[datetime] = None,
     end: Optional[datetime] = None,
     exclude_order_item_id: Optional[int] = None,
+    exclude_order_id: Optional[int] = None,
 ) -> int:
     """כמה עותקים של הערכה זמינים בטווח (בפועל 0 או 1 — כל ערכה היא ערכה פיזית אחת).
     = min על פני החלקים של (מאגר הערכות הפנוי // כמות נדרשת), ולא יותר מ-1."""
@@ -194,7 +201,7 @@ def _kit_available_in_range(
         models.Order.status.in_(list(RESERVES_FULL_STATUSES | RESERVES_ISSUED_STATUSES)),
     ).all()
     booked_orders = {it.order_id for it in booked
-                     if it.id != exclude_order_item_id
+                     if it.id != exclude_order_item_id and it.order_id != exclude_order_id
                      and _overlaps(it.order, start, end, now) and _blocked_units(it)}
     if booked_orders:
         return 0
@@ -204,7 +211,7 @@ def _kit_available_in_range(
             continue  # פריט טקסט חופשי — לא נספר במלאי
         if not ki.equipment or not ki.equipment.active:
             return 0
-        pools = _equipment_pools(ki.equipment_id, db, start, end, exclude_order_item_id)
+        pools = _equipment_pools(ki.equipment_id, db, start, end, exclude_order_item_id, exclude_order_id)
         min_av = min(min_av, pools["kit_side_available"] // (ki.quantity_needed or 1))
     return max(0, min_av)
 
@@ -421,8 +428,21 @@ def create_order(
     db.flush()
 
     for it_payload in payload.items:
-        _validate_item_payload(db, it_payload)
+        kit_obj, _eq = _validate_item_payload(db, it_payload)
         qty = max(1, int(it_payload.quantity or 1))
+        if kit_obj:
+            # ערכה נפרסת לשורות (כמו בהוספה מתוך ההזמנה), מסומנות from_kit_id
+            for ki in (kit_obj.items or []):
+                if not ki.equipment_id:
+                    continue
+                db.add(models.OrderItem(
+                    order_id=order.id,
+                    equipment_id=ki.equipment_id,
+                    from_kit_id=kit_obj.id,
+                    quantity=ki.quantity_needed or 1,
+                    added_by=current_user.id,
+                ))
+            continue
         oi = models.OrderItem(
             order_id=order.id,
             kit_id=it_payload.kit_id,
@@ -467,7 +487,7 @@ def submit_order(
     if o.loan_date and o.due_date:
         problems = []
         for kit_id in {it.from_kit_id for it in o.items if it.from_kit_id}:
-            if _kit_available_in_range(kit_id, db, start=o.loan_date, end=o.due_date) < 1:
+            if _kit_available_in_range(kit_id, db, start=o.loan_date, end=o.due_date, exclude_order_id=o.id) < 1:
                 k = db.query(models.Kit).get(kit_id)
                 problems.append(f"הערכה '{k.name if k else kit_id}'")
         for it in o.items:
@@ -475,7 +495,7 @@ def submit_order(
                 continue
             if it.equipment.is_key_product or _kit_reserved_units(it.equipment_id, db) > 0:
                 av = _equipment_available_in_range(it.equipment_id, it.quantity or 1, db,
-                                                   start=o.loan_date, end=o.due_date)
+                                                   start=o.loan_date, end=o.due_date, exclude_order_id=o.id)
                 if av < (it.quantity or 1):
                     problems.append(f"'{it.equipment.name}' (זמין {av}, הוזמן {it.quantity})")
         if problems:
@@ -690,8 +710,13 @@ def add_item(
                              and not it.from_kit_id and it.returned_at is None), None)
             available = _equipment_available_in_range(
                 eq.id, qty, db, start=o.loan_date, end=o.due_date,
-                exclude_order_item_id=existing.id if existing else None,
+                exclude_order_id=o.id,
             )
+            # שורות ישירות אחרות של אותו פריט בהזמנה הזו
+            other_direct = sum((x.quantity or 0) for x in o.items if x.equipment_id == eq.id
+                               and not x.from_kit_id and x.returned_at is None
+                               and (not existing or x.id != existing.id))
+            available = max(0, available - other_direct)
             wanted_total = (existing.quantity if existing else 0) + qty
             if available < wanted_total:
                 dates = f"{o.loan_date.strftime('%d/%m')} - {o.due_date.strftime('%d/%m')}"
@@ -705,7 +730,7 @@ def add_item(
 
     # --- אכיפת זמינות ערכה (כל ערכה היא ערכה פיזית אחת) ---
     if kit and o.loan_date and o.due_date:
-        kit_av = _kit_available_in_range(kit.id, db, start=o.loan_date, end=o.due_date)
+        kit_av = _kit_available_in_range(kit.id, db, start=o.loan_date, end=o.due_date, exclude_order_id=o.id)
         already = any(it.from_kit_id == kit.id for it in o.items)
         if already or kit_av < qty:
             raise HTTPException(
@@ -904,6 +929,39 @@ def remove_item(
 
 
 # ----------------------------------------------------------------------------
+# DELETE /orders/{id}/kits/{kit_id} — הסרת ערכה שלמה (כל השורות שנפרסו ממנה)
+# ----------------------------------------------------------------------------
+@router.delete("/{order_id}/kits/{kit_id}", response_model=schemas.OrderOut)
+def remove_kit(
+    order_id: int,
+    kit_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    o = db.query(models.Order).filter(models.Order.id == order_id).first()
+    if not o:
+        raise HTTPException(status_code=404, detail="הזמנה לא נמצאה")
+    if not _can_edit(o, current_user):
+        raise HTTPException(status_code=403, detail="לא ניתן להסיר — ההזמנה סגורה")
+    lines = [x for x in o.items if x.from_kit_id == kit_id or x.kit_id == kit_id]
+    if not lines:
+        raise HTTPException(status_code=404, detail="הערכה לא נמצאה בהזמנה")
+    kit = db.query(models.Kit).get(kit_id)
+    label = kit.name if kit else "ערכה"
+    for x in lines:
+        db.delete(x)
+    o.last_modified_at = datetime.utcnow()
+    log_activity(
+        db, user_id=current_user.id, action="order.kit_removed",
+        entity_type="order", entity_id=o.id,
+        description=f"{current_user.name} הסיר את הערכה '{label}' ({len(lines)} פריטים) מההזמנה #{o.id}",
+    )
+    _notify_late_change(db, o, current_user, f"הסיר את הערכה '{label}'")
+    db.commit()
+    return _enrich(_orders_query(db).filter(models.Order.id == order_id).first())
+
+
+# ----------------------------------------------------------------------------
 # PUT /orders/{id}/approve — אישור מנהל
 # ----------------------------------------------------------------------------
 @router.put("/{order_id}/approve", response_model=schemas.OrderOut)
@@ -925,12 +983,20 @@ def approve_order(
     # בדיקת זמינות פר-פריט בטווח התאריכים המבוקש (מונע over-allocation)
     if not force:
         shortage = []
+        # ערכות שנפרסו לשורות — בודקים פעם אחת לכל ערכה (ולא כל חלק מול המאגר הבודד)
+        for kit_id in {it.from_kit_id for it in o.items if it.from_kit_id and not it.returned_at}:
+            if _kit_available_in_range(kit_id, db, start=payload.loan_date, end=payload.due_date,
+                                       exclude_order_id=o.id) < 1:
+                k = db.query(models.Kit).get(kit_id)
+                shortage.append(f"{k.name if k else 'ערכה'}: הערכה תפוסה בתאריכים")
         for it in o.items:
+            if it.returned_at or it.from_kit_id:
+                continue
             if it.equipment_id:
                 avail = _equipment_available_in_range(
                     it.equipment_id, it.quantity or 1, db,
                     start=payload.loan_date, end=payload.due_date,
-                    exclude_order_item_id=it.id,  # ההזמנה הזו עוד pending אז לא תופסת
+                    exclude_order_id=o.id,  # ההזמנה הזו לא חוסמת את עצמה
                 )
                 if avail < (it.quantity or 1):
                     shortage.append(f"{it.equipment.name}: דרוש {it.quantity}, זמין {avail}")
@@ -938,6 +1004,7 @@ def approve_order(
                 avail = _kit_available_in_range(
                     it.kit_id, db,
                     start=payload.loan_date, end=payload.due_date,
+                    exclude_order_id=o.id,
                 )
                 if avail < (it.quantity or 1):
                     shortage.append(f"{it.kit.name}: דרוש {it.quantity}, זמין {avail}")

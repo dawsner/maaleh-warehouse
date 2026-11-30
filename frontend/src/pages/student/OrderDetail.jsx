@@ -185,17 +185,22 @@ export default function OrderDetail() {
 
   const editable = order && EDITABLE.has(order.status)
 
+  // ערכה שנפרסה לשורות: מזוהה לפי from_kit_id (או kit_id בהזמנות ישנות). ערכה = כמות 1.
   const itemsByKit = useMemo(() => {
     const m = {}
-    order?.items.forEach(it => { if (it.kit_id) m[it.kit_id] = it })
+    order?.items.forEach(it => {
+      const k = it.from_kit_id || it.kit_id
+      if (k && !it.returned_at) m[k] = { id: it.id, quantity: 1 }
+    })
     return m
   }, [order])
-
+  // פריטים שהוזמנו לבד בלבד (לא שורות שהגיעו מערכה)
   const itemsByEquipment = useMemo(() => {
     const m = {}
-    order?.items.forEach(it => { if (it.equipment_id) m[it.equipment_id] = it })
+    order?.items.forEach(it => { if (it.equipment_id && !it.from_kit_id) m[it.equipment_id] = it })
     return m
   }, [order])
+  const kitName = (kid) => (allKits.find(k => k.id === kid) || {}).name || 'ערכה'
 
   const filteredKits = useMemo(() => {
     let list = allKits
@@ -249,9 +254,25 @@ export default function OrderDetail() {
   }
 
   /** משנה כמות של פריט/ערכה — אם 0, מסיר; אם חדש, מוסיף; אם קיים, מעדכן */
+  // שורה שהגיעה מערכה — עדכון ישיר של השורה (0 = הסרת החלק הזה בלבד)
+  const setLineQty = async (line, qty) => {
+    try {
+      if (qty <= 0) await ordersAPI.removeItem(id, line.id)
+      else if (qty !== line.quantity) await ordersAPI.updateItem(id, line.id, { quantity: qty })
+      load(true)
+    } catch (e) { alert(e.response?.data?.detail || 'שגיאה') }
+  }
+
   const setItemQty = async (type, refId, qty) => {
     const existing = type === 'kit' ? itemsByKit[refId] : itemsByEquipment[refId]
     try {
+      if (type === 'kit') {
+        // ערכה: הוספה או הסרה שלמה בלבד
+        if (qty <= 0 && existing) await ordersAPI.removeKit(id, refId)
+        else if (qty > 0 && !existing) await ordersAPI.addItem(id, { kit_id: refId, quantity: 1 })
+        load(true)
+        return
+      }
       if (qty <= 0 && existing) {
         await ordersAPI.removeItem(id, existing.id)
       } else if (qty > 0 && !existing) {
@@ -540,7 +561,7 @@ export default function OrderDetail() {
                     <td className="px-4 py-2.5 text-slate-500 align-top">{k.category}</td>
                     <td className="px-4 py-2.5 text-slate-600 align-top">{av ?? '—'}</td>
                     <td className="px-4 py-2.5 align-top">
-                      <QtyInput value={existing?.quantity || 0} max={av} onChange={v => setItemQty('kit', k.id, v)} disabled={!editable} />
+                      <QtyInput value={existing?.quantity || 0} max={existing ? 1 : Math.min(av ?? 0, 1)} onChange={v => setItemQty('kit', k.id, v)} disabled={!editable} />
                     </td>
                   </tr>
                 )
@@ -552,7 +573,9 @@ export default function OrderDetail() {
                 const reserved = inv.reserved ?? 0
                 const checkedOut = inv.checked_out ?? 0
                 const isKey = !!e.is_key_product
-                const maxQty = isKey ? av : undefined
+                const inKits = inv.in_kits ?? 0
+                const limited = isKey || inKits > 0
+                const maxQty = limited ? av + (existing && order.status !== 'draft' ? (existing.quantity || 0) : 0) : undefined
                 // סטודנט רואה את display_name_student אם הוגדר (מוניטור A/B/C → מוניטור)
                 const shownName = e.display_name_student || e.name
                 return (
@@ -568,11 +591,12 @@ export default function OrderDetail() {
                       {checkedOut > 0 && <span className="mr-2 text-orange-700">·{checkedOut} בחוץ</span>}
                       <div className={`mt-0.5 font-bold ${av === 0 ? (isKey ? 'text-rose-700' : 'text-amber-700') : 'text-emerald-700'}`}>
                         זמין: {av}
-                        {isKey && av === 0 && <span className="text-[10px] text-rose-500 block">לא זמין בתאריכים</span>}
+                        {inKits > 0 && av === 0 && <span className="text-[10px] text-violet-600 font-normal block">🎒 זמין רק דרך ערכה</span>}
+                        {isKey && !inKits && av === 0 && <span className="text-[10px] text-rose-500 block">לא זמין בתאריכים</span>}
                       </div>
                     </td>
                     <td className="px-4 py-2.5">
-                      <QtyInput value={existing?.quantity || 0} max={maxQty} onChange={v => setItemQty('equipment', e.id, v)} disabled={!editable || (isKey && av === 0 && !existing)} />
+                      <QtyInput value={existing?.quantity || 0} max={maxQty} onChange={v => setItemQty('equipment', e.id, v)} disabled={!editable || (limited && maxQty === 0 && !existing)} />
                     </td>
                   </tr>
                 )
@@ -593,11 +617,12 @@ export default function OrderDetail() {
                     <td className="px-4 py-2.5 font-bold">
                       {hasGap && <span className="text-rose-600 font-extrabold mr-1">⚠</span>}
                       <span className="text-slate-800">{isKit ? '🎒' : '📦'} {name}</span>
+                      {it.from_kit_id && <span className="block text-[10px] font-normal text-violet-600">🎒 מתוך: {kitName(it.from_kit_id)}</span>}
                     </td>
                     <td className="px-4 py-2.5 text-slate-500">{cat}</td>
                     <td className="px-3 py-2.5 bg-sky-50/30">
-                      <QtyInput value={req} accent="requested"
-                        onChange={v => setItemQty(isKit ? 'kit' : 'equipment', isKit ? it.kit_id : it.equipment_id, v)}
+                      <QtyInput value={req} accent="requested" max={it.from_kit_id ? req : undefined}
+                        onChange={v => it.from_kit_id ? setLineQty(it, v) : setItemQty(isKit ? 'kit' : 'equipment', isKit ? it.kit_id : it.equipment_id, v)}
                         disabled={!editable} />
                     </td>
                     <td className="px-3 py-2.5 bg-orange-50/30">
