@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { ordersAPI, kitsAPI, equipmentAPI, ORDER_STATUS_META, CREW_ROLES } from '../../api'
 import { format } from 'date-fns'
+import OrderItems from '../../components/OrderItems'
 
 const fmtDate = (d) => d ? format(new Date(d), 'dd/MM/yyyy') : '—'
 const fmtDateTime = (d) => d ? format(new Date(d), 'dd/MM/yyyy HH:mm') : '—'
@@ -502,164 +503,9 @@ export default function OrderDetailPage() {
         )}
       </div>
 
-      {/* Spreadsheet */}
-      <div className="bg-white rounded-2xl border border-slate-100 overflow-hidden">
-        <div className="px-5 py-3 bg-slate-50 border-b border-slate-100">
-          <h2 className="font-bold text-slate-800">
-            פריטים ({order.item_count})
-            {order.returned_count > 0 && <span className="text-green-600 mr-2">✓ {order.returned_count} הוחזרו</span>}
-            {openItems > 0 && order.status === 'active' && <span className="text-amber-600 mr-2">· {openItems} פתוחים</span>}
-          </h2>
-          <p className="text-xs text-slate-500 mt-1">שנה את הכמות בטור המתאים — 0 מסיר.</p>
-        </div>
-
-        <div className="px-5 pt-3 flex gap-2">
-          {TABS.map(t => (
-            <button key={t.key} onClick={() => setTab(t.key)}
-              className={`flex-1 py-2 px-3 rounded-xl text-xs sm:text-sm font-bold
-                ${tab === t.key ? 'bg-primary-600 text-white' : 'bg-slate-100 text-slate-600'}`}>
-              {t.label}
-              {t.key === 'order' && order.item_count > 0 && ` (${order.item_count})`}
-            </button>
-          ))}
-        </div>
-
-        <div className="px-5 py-3">
-          <input type="text" value={search} onChange={e => setSearch(e.target.value)} placeholder="חיפוש..."
-            className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
-        </div>
-
-        <div className="overflow-x-auto">
-          {tab === 'order' ? (
-            <table className="w-full text-sm">
-              <thead className="bg-slate-50 text-xs text-slate-500">
-                <tr>
-                  <th className="text-right px-4 py-2 font-semibold">פריט</th>
-                  <th className="text-right px-4 py-2 font-semibold">קטגוריה</th>
-                  <th className="text-right px-3 py-2 font-semibold bg-sky-50 text-sky-700">הוזמן</th>
-                  <th className="text-right px-3 py-2 font-semibold bg-orange-50 text-orange-700">יצא</th>
-                  <th className="text-right px-3 py-2 font-semibold bg-emerald-50 text-emerald-700">חזר</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-50">
-                {[...order.items].sort(_byLineCat).map(it => {
-                  const isKit = !!it.kit
-                  const name = it.kit?.name || it.equipment?.name || 'פריט'
-                  const cat = it.kit?.category || it.equipment?.category || '—'
-                  const req = it.quantity || 0
-                  const iss = it.quantity_issued
-                  const ret = it.quantity_returned
-                  const issNum = iss ?? null
-                  const retNum = ret ?? null
-                  // accent ל-issued: ריק → empty; שווה הוזמן → match (ירוק); שונה → gap (אדום)
-                  const issuedAccent = issNum === null ? 'empty' : (issNum === req ? 'match' : 'gap')
-                  // accent ל-returned: ריק → empty; שווה יצא → match (ירוק); שונה → gap (אדום)
-                  const returnedAccent = retNum === null ? 'empty' : (issNum !== null && retNum === issNum ? 'match' : 'gap')
-                  const hasAnyGap = issuedAccent === 'gap' || returnedAccent === 'gap'
-                  return (
-                    <tr key={it.id} className={hasAnyGap ? 'bg-rose-50 border-l-4 border-rose-500' : ''}>
-                      <td className="px-4 py-2.5 font-bold">
-                        {hasAnyGap && <span className="text-rose-600 font-extrabold mr-1">⚠</span>}
-                        {isKit ? '🎒' : '📦'} {name}
-                        {it.from_kit_id && <span className="block text-[10px] font-normal text-violet-600">🎒 מתוך: {kitName(it.from_kit_id)}</span>}
-                        {issuedAccent === 'gap' && <span className="text-[10px] text-rose-600 mr-2 font-bold">פער יצא</span>}
-                        {returnedAccent === 'gap' && <span className="text-[10px] text-rose-600 mr-2 font-bold">פער חזרה</span>}
-                      </td>
-                      <td className="px-4 py-2.5 text-slate-500">{cat}</td>
-                      <td className="px-3 py-2.5 bg-sky-50/30">
-                        <QtyInput value={req} accent="requested"
-                          onChange={v => it.from_kit_id ? setLineQty(it, v) : setItemQty(isKit ? 'kit' : 'equipment', isKit ? it.kit_id : it.equipment_id, v)}
-                          disabled={!editable} />
-                      </td>
-                      <td className="px-3 py-2.5 bg-orange-50/30">
-                        <QtyInput value={issNum} allowEmpty accent={issuedAccent}
-                          onChange={v => setItemIssued(it.id, v)}
-                          disabled={!editable || !(['pending','ready','checked_out'].includes(order.status))} />
-                      </td>
-                      <td className="px-3 py-2.5 bg-emerald-50/30">
-                        <QtyInput value={retNum} allowEmpty accent={returnedAccent}
-                          onChange={v => setItemReturned(it.id, v)}
-                          disabled={!editable || order.status !== 'checked_out'} />
-                      </td>
-                    </tr>
-                  )
-                })}
-                {order.items.length === 0 && (
-                  <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-400">אין פריטים בהזמנה — עבור ל"ערכות" או "ציוד" כדי להוסיף</td></tr>
-                )}
-              </tbody>
-            </table>
-          ) : (
-            <table className="w-full text-sm">
-              <thead className="bg-slate-50 text-xs text-slate-500">
-                <tr>
-                  <th className="text-right px-4 py-2 font-semibold">פריט</th>
-                  <th className="text-right px-4 py-2 font-semibold">קטגוריה</th>
-                  <th className="text-right px-4 py-2 font-semibold">זמין</th>
-                  <th className="text-right px-4 py-2 font-semibold">כמות מוזמנת</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-50">
-                {tab === 'catalog' && filteredKits.map(k => {
-                  const existing = itemsByKit[k.id]
-                  const av = availability.kits[k.id]?.available
-                  return (
-                    <tr key={k.id} className={existing ? 'bg-primary-50/30' : ''}>
-                      <td className="px-4 py-2.5 font-bold align-top">
-                        <div>🎒 {k.name}</div>
-                        {k.items && k.items.length > 0 && (
-                          <div className="mt-1.5 text-[10px] text-slate-500 font-normal leading-snug">
-                            <span className="font-bold text-slate-400">כולל: </span>
-                            {k.items.map((i, idx) => (
-                              <span key={i.id}>
-                                {i.equipment?.name || i.custom_name || 'פריט'}
-                                {i.quantity_needed > 1 && <span className="text-slate-400"> ×{i.quantity_needed}</span>}
-                                {idx < k.items.length - 1 && ', '}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-4 py-2.5 text-slate-500 align-top">{k.category}</td>
-                      <td className="px-4 py-2.5 text-slate-600 align-top">{av ?? '—'}</td>
-                      <td className="px-4 py-2.5 align-top"><QtyInput value={existing?.quantity || 0} max={existing ? 1 : Math.min(av ?? 0, 1)} onChange={v => setItemQty('kit', k.id, v)} disabled={!editable} /></td>
-                    </tr>
-                  )
-                })}
-                {tab === 'catalog' && filteredEq.map(e => {
-                  const existing = itemsByEquipment[e.id]
-                  const inv = availability.equipment[e.id] || {}
-                  const av = inv.available ?? e.quantity
-                  const reserved = inv.reserved ?? 0
-                  const checkedOut = inv.checked_out ?? 0
-                  const inKits = inv.in_kits ?? 0
-                  // הזמנה שכבר נשלחה סופרת את עצמה בחסימה — מחזירים את מה שכבר בהזמנה
-                  const maxQty = av + (existing && order.status !== 'draft' ? (existing.quantity || 0) : 0)
-                  return (
-                    <tr key={e.id} className={existing ? 'bg-primary-50/30' : ''}>
-                      <td className="px-4 py-2.5 font-bold">
-                        {e.is_key_product && <span title="מוצר מפתח" className="mr-1">🔑</span>}
-                        📦 {e.name}{e.manufacturer && <span className="text-xs text-slate-400 mr-2">({e.manufacturer})</span>}
-                      </td>
-                      <td className="px-4 py-2.5 text-slate-500">{e.category}</td>
-                      <td className="px-4 py-2.5 text-xs">
-                        <span className="text-slate-500">סה״כ </span><span className="font-bold text-slate-700">{e.quantity}</span>
-                        {reserved > 0 && <><span className="text-sky-700 mr-2 font-bold">·{reserved}</span><span className="text-sky-600">שמור</span></>}
-                        {checkedOut > 0 && <><span className="text-orange-700 mr-2 font-bold">·{checkedOut}</span><span className="text-orange-600">בחוץ</span></>}
-                        <div className={`mt-0.5 font-bold ${av === 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
-                          זמין לבד: {av}
-                          {inKits > 0 && <span className="block text-[10px] font-normal text-slate-500">🎒 {inKits} בערכות{av === 0 ? ' — רק דרך ערכה' : ''}</span>}
-                        </div>
-                      </td>
-                      <td className="px-4 py-2.5"><QtyInput value={existing?.quantity || 0} max={maxQty} onChange={v => setItemQty('equipment', e.id, v)} disabled={!editable || (maxQty === 0 && !existing)} /></td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
+      {/* פריטים — טבלה משותפת */}
+      <OrderItems role="manager" order={order} allKits={allKits} allEquipment={allEquipment}
+        availability={availability} editable={editable} hasDates={!!(draft.loan_date && draft.due_date)} load={load} />
 
       <ApproveModal open={showApprove} onClose={() => setShowApprove(false)} onApprove={handleApprove}
         defaultLoanDate={draft.loan_date || (order.preferred_date?.slice(0, 10))}

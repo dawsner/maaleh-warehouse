@@ -57,15 +57,16 @@ def _overlaps(order: models.Order, start: datetime, end: datetime, now: datetime
 
 def _blocked_units(it: models.OrderItem) -> int:
     """כמה יחידות שורת הזמנה תופסת לפי הסטטוס.
-    - pending/ready: הכמות המבוקשת (שריון רך לתאריכים)
+    - pending/ready: הגדול מבין המבוקש וה"יצא" (מנהל יכול להוסיף שורה עם הוזמן=0 ויצא>0)
     - checked_out: quantity_issued (או המבוקש אם עוד לא סומן — falsy תופס None וגם 0) פחות מה שחזר
     """
     st = it.order.status
+    q = it.quantity if it.quantity is not None else 1
     if st in RESERVES_FULL_STATUSES:
-        return it.quantity or 1
+        return max(q, it.quantity_issued or 0)
     if st in RESERVES_ISSUED_STATUSES:
         returned = it.quantity_returned or 0
-        base = it.quantity_issued if it.quantity_issued else (it.quantity or 1)
+        base = it.quantity_issued if it.quantity_issued else q
         return max(0, base - returned)
     return 0
 
@@ -698,7 +699,10 @@ def add_item(
         raise HTTPException(status_code=403, detail="לא ניתן להוסיף — ההזמנה סגורה")
 
     kit, eq = _validate_item_payload(db, item)
-    qty = max(1, int(item.quantity or 1))
+    # מנהל שמוסיף ישר ל"יצא": הוזמן=0, יצא=N
+    as_issued = bool(item.as_issued) and current_user.role == "admin"
+    issued_n = max(1, int(item.quantity_issued or item.quantity or 1)) if as_issued else None
+    qty = 0 if as_issued else max(1, int(item.quantity or 1))
 
     # --- אכיפת מלאי לפריט בודד ---
     # חל על מוצר מפתח, וגם על כל פריט ששייך לערכה: יחידות של ערכה לא יוצאות לבד,
@@ -717,7 +721,7 @@ def add_item(
                                and not x.from_kit_id and x.returned_at is None
                                and (not existing or x.id != existing.id))
             available = max(0, available - other_direct)
-            wanted_total = (existing.quantity if existing else 0) + qty
+            wanted_total = (existing.quantity if existing else 0) + (issued_n if as_issued else qty)
             if available < wanted_total:
                 dates = f"{o.loan_date.strftime('%d/%m')} - {o.due_date.strftime('%d/%m')}"
                 if in_kits > 0:
@@ -732,7 +736,7 @@ def add_item(
     if kit and o.loan_date and o.due_date:
         kit_av = _kit_available_in_range(kit.id, db, start=o.loan_date, end=o.due_date, exclude_order_id=o.id)
         already = any(it.from_kit_id == kit.id for it in o.items)
-        if already or kit_av < qty:
+        if already or kit_av < 1:
             raise HTTPException(
                 status_code=409,
                 detail=f"הערכה '{kit.name}' לא זמינה בתאריכים {o.loan_date.strftime('%d/%m')} - {o.due_date.strftime('%d/%m')}"
@@ -746,7 +750,7 @@ def add_item(
         for kit_item in (kit.items or []):
             if not kit_item.equipment_id:
                 continue
-            needed = (kit_item.quantity_needed or 1) * qty
+            needed = (kit_item.quantity_needed or 1)
             # אם הציוד הזה כבר קיים בהזמנה — נגדיל כמות
             existing = next(
                 (it for it in o.items
@@ -755,13 +759,16 @@ def add_item(
                 None
             )
             if existing:
-                existing.quantity = (existing.quantity or 0) + needed
+                existing.quantity = (existing.quantity or 0) + (0 if as_issued else needed)
+                if as_issued:
+                    existing.quantity_issued = (existing.quantity_issued or 0) + needed
             else:
                 db.add(models.OrderItem(
                     order_id=o.id,
                     equipment_id=kit_item.equipment_id,
                     from_kit_id=kit.id,
-                    quantity=needed,
+                    quantity=0 if as_issued else needed,
+                    quantity_issued=needed if as_issued else None,
                     added_by=current_user.id,
                 ))
                 added_items.append(kit_item.equipment.name if kit_item.equipment else "פריט")
@@ -787,7 +794,10 @@ def add_item(
             None
         )
         if existing:
-            existing.quantity += qty
+            if as_issued:
+                existing.quantity_issued = (existing.quantity_issued or 0) + issued_n
+            else:
+                existing.quantity += qty
             o.last_modified_at = datetime.utcnow()
             log_activity(
                 db, user_id=current_user.id, action="order.item_quantity_increased",
@@ -802,6 +812,7 @@ def add_item(
         order_id=o.id,
         equipment_id=item.equipment_id,
         quantity=qty,
+        quantity_issued=issued_n if as_issued else None,
         added_by=current_user.id,
     )
     db.add(oi)
@@ -854,7 +865,8 @@ def update_item(
 
     if payload.quantity is not None:
         old_qty = it.quantity
-        new_qty = max(1, int(payload.quantity))
+        # מנהל יכול להשאיר שורה עם הוזמן=0 (פריט שנוסף ישר ל"יצא")
+        new_qty = max(0 if current_user.role == "admin" else 1, int(payload.quantity))
         # שורה שנפרסה מערכה — הכמות נקבעת לפי הערכה (אפשר להוריד, לא להעלות)
         if it.from_kit_id and new_qty > old_qty and current_user.role != "admin":
             raise HTTPException(status_code=409,
@@ -957,6 +969,106 @@ def remove_kit(
         description=f"{current_user.name} הסיר את הערכה '{label}' ({len(lines)} פריטים) מההזמנה #{o.id}",
     )
     _notify_late_change(db, o, current_user, f"הסיר את הערכה '{label}'")
+    db.commit()
+    return _enrich(_orders_query(db).filter(models.Order.id == order_id).first())
+
+
+# ----------------------------------------------------------------------------
+# PUT /orders/{id}/kits/{kit_id}/swap — מחסן מחליף איזו ערכה בפועל יוצאת
+# ----------------------------------------------------------------------------
+@router.put("/{order_id}/kits/{kit_id}/swap", response_model=schemas.OrderOut)
+def swap_kit(
+    order_id: int,
+    kit_id: int,
+    payload: schemas.SwapRequest,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
+):
+    o = db.query(models.Order).filter(models.Order.id == order_id).first()
+    if not o:
+        raise HTTPException(status_code=404, detail="הזמנה לא נמצאה")
+    if o.status in FINAL_STATUSES:
+        raise HTTPException(status_code=403, detail="ההזמנה סגורה")
+    new_kit = db.query(models.Kit).filter(models.Kit.id == payload.new_kit_id, models.Kit.active == True).first()
+    if not new_kit:
+        raise HTTPException(status_code=404, detail="הערכה החדשה לא נמצאה")
+    if new_kit.id == kit_id:
+        return _enrich(_orders_query(db).filter(models.Order.id == order_id).first())
+    if any(x.from_kit_id == new_kit.id for x in o.items):
+        raise HTTPException(status_code=409, detail=f"הערכה '{new_kit.name}' כבר בהזמנה")
+    old_lines = [x for x in o.items if x.from_kit_id == kit_id or x.kit_id == kit_id]
+    if not old_lines:
+        raise HTTPException(status_code=404, detail="הערכה לא נמצאה בהזמנה")
+    if o.loan_date and o.due_date:
+        av = _kit_available_in_range(new_kit.id, db, start=o.loan_date, end=o.due_date, exclude_order_id=o.id)
+        if av < 1:
+            raise HTTPException(status_code=409, detail=f"הערכה '{new_kit.name}' לא זמינה בתאריכים")
+    # האם השורות הישנות סומנו כ"יצא"? אם כן — גם החדשות מסומנות יצא לפי הנדרש
+    was_issued = any((x.quantity_issued or 0) > 0 for x in old_lines)
+    was_requested_zero = all((x.quantity or 0) == 0 for x in old_lines)
+    old_kit = db.query(models.Kit).get(kit_id)
+    for x in old_lines:
+        db.delete(x)
+    db.flush()
+    for ki in (new_kit.items or []):
+        if not ki.equipment_id:
+            continue
+        need = ki.quantity_needed or 1
+        db.add(models.OrderItem(
+            order_id=o.id, equipment_id=ki.equipment_id, from_kit_id=new_kit.id,
+            quantity=0 if was_requested_zero else need,
+            quantity_issued=need if was_issued else None,
+            added_by=current_user.id,
+        ))
+    o.last_modified_at = datetime.utcnow()
+    log_activity(
+        db, user_id=current_user.id, action="order.kit_swapped",
+        entity_type="order", entity_id=o.id,
+        description=f"{current_user.name} החליף ערכה '{old_kit.name if old_kit else kit_id}' ← '{new_kit.name}' בהזמנה #{o.id}",
+    )
+    db.commit()
+    return _enrich(_orders_query(db).filter(models.Order.id == order_id).first())
+
+
+# ----------------------------------------------------------------------------
+# PUT /orders/{id}/items/{item_id}/swap — מחסן מחליף פריט בפריט אחר (למשל מוניטור A ← B)
+# ----------------------------------------------------------------------------
+@router.put("/{order_id}/items/{item_id}/swap", response_model=schemas.OrderOut)
+def swap_item(
+    order_id: int,
+    item_id: int,
+    payload: schemas.SwapRequest,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
+):
+    o = db.query(models.Order).filter(models.Order.id == order_id).first()
+    if not o:
+        raise HTTPException(status_code=404, detail="הזמנה לא נמצאה")
+    if o.status in FINAL_STATUSES:
+        raise HTTPException(status_code=403, detail="ההזמנה סגורה")
+    it = next((x for x in o.items if x.id == item_id), None)
+    if not it or not it.equipment_id:
+        raise HTTPException(status_code=404, detail="פריט לא נמצא")
+    new_eq = db.query(models.Equipment).filter(models.Equipment.id == payload.new_equipment_id, models.Equipment.active == True).first()
+    if not new_eq:
+        raise HTTPException(status_code=404, detail="הפריט החדש לא נמצא")
+    if new_eq.id == it.equipment_id:
+        return _enrich(_orders_query(db).filter(models.Order.id == order_id).first())
+    need = max(it.quantity or 0, it.quantity_issued or 0) or 1
+    limited = new_eq.is_key_product or _kit_reserved_units(new_eq.id, db) > 0
+    if limited and o.loan_date and o.due_date and not it.from_kit_id:
+        av = _equipment_available_in_range(new_eq.id, need, db, start=o.loan_date, end=o.due_date, exclude_order_id=o.id)
+        av -= sum((x.quantity or 0) for x in o.items if x.equipment_id == new_eq.id and not x.from_kit_id)
+        if av < need:
+            raise HTTPException(status_code=409, detail=f"'{new_eq.name}' — זמין רק {max(0, av)} בתאריכים")
+    old_name = it.equipment.name if it.equipment else ""
+    it.equipment_id = new_eq.id
+    o.last_modified_at = datetime.utcnow()
+    log_activity(
+        db, user_id=current_user.id, action="order.item_swapped",
+        entity_type="order", entity_id=o.id,
+        description=f"{current_user.name} החליף '{old_name}' ← '{new_eq.name}' בהזמנה #{o.id}",
+    )
     db.commit()
     return _enrich(_orders_query(db).filter(models.Order.id == order_id).first())
 

@@ -253,7 +253,19 @@ def get_equipment(
 ):
     query = db.query(models.Equipment).filter(models.Equipment.active == True)
     if search:
-        query = query.filter(models.Equipment.name.ilike(f"%{search}%"))
+        # חיפוש סלחני: כל מילה צריכה להופיע באחד השדות (בכל סדר)
+        from sqlalchemy import or_
+        for w in search.replace('-', ' ').replace(',', ' ').split():
+            like = f"%{w}%"
+            query = query.filter(or_(
+                models.Equipment.name.ilike(like),
+                models.Equipment.display_name_student.ilike(like),
+                models.Equipment.manufacturer.ilike(like),
+                models.Equipment.model_name.ilike(like),
+                models.Equipment.tag_id.ilike(like),
+                models.Equipment.category.ilike(like),
+                models.Equipment.tags.ilike(like),
+            ))
     if category:
         query = query.filter(models.Equipment.category == category)
     return query.order_by(models.Equipment.category, models.Equipment.name).all()

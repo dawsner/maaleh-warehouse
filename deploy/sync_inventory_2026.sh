@@ -789,12 +789,20 @@ try:
         existing = {ki.equipment_id: ki for ki in db.query(models.KitItem).filter(models.KitItem.kit_id == kit.id).all()}
         for n, q in k["parts"].items():
             eid = by_name[n].id
+            q = max(1, min(q, by_name[n].quantity or 1))  # לא לדרוש יותר ממה שקיים
             ki = existing.get(eid)
             if ki is None:
                 db.add(models.KitItem(kit_id=kit.id, equipment_id=eid, quantity_needed=q)); items_added += 1
-            elif (ki.quantity_needed or 1) < q:
+            elif (ki.quantity_needed or 1) != q:
                 ki.quantity_needed = q; items_raised += 1
         kit.description = "ערכה " + k["code"] + " — " + str(len(existing) + sum(1 for n in k["parts"] if by_name[n].id not in existing)) + " פריטים"
+    db.flush()
+    capped = 0
+    for ki in db.query(models.KitItem).filter(models.KitItem.equipment_id != None).all():
+        eqq = ki.equipment.quantity if ki.equipment else 0
+        if eqq and (ki.quantity_needed or 1) > eqq:
+            ki.quantity_needed = eqq; capped += 1
+    print("חלקי ערכה שדרשו יותר מהקיים ותוקנו:", capped)
     # "ערכות" שהן בעצם מיקום (מדף/ארון) או ציוד קבוע בכיתה — מושבתות (לא נמחקות),
     # כדי שהפריטים בהן לא ייחסמו מהשאלה רגילה
     bogus = 0
@@ -803,7 +811,7 @@ try:
             kit.active = False; bogus += 1
     db.commit()
     print("ערכות-מיקום / כיתה שהושבתו:", bogus)
-    print("ציוד חדש:", created, "| כמויות עודכנו:", updated_qty, "| ערכות חדשות:", kits_created, "| פריטים שנוספו לערכות:", items_added, "| כמויות בערכות שהוגדלו:", items_raised)
+    print("ציוד חדש:", created, "| כמויות עודכנו:", updated_qty, "| ערכות חדשות:", kits_created, "| פריטים שנוספו לערכות:", items_added, "| כמויות בערכות שתוקנו:", items_raised)
     print("סה״כ עכשיו — ציוד:", db.query(models.Equipment).count(), "ערכות:", db.query(models.Kit).count(), "שיוכים:", db.query(models.KitItem).count())
 except Exception as ex:
     db.rollback(); print("שגיאה — שום דבר לא השתנה:", ex); raise

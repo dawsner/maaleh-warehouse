@@ -106,13 +106,12 @@ export default function BrowseEquipment() {
     let list = equipment.filter(e => e.active)
     if (categoryFilter) list = list.filter(e => e.category === categoryFilter)
     if (search.trim()) {
-      const q = search.toLowerCase()
-      list = list.filter(e =>
-        e.name.toLowerCase().includes(q) ||
-        (e.manufacturer || '').toLowerCase().includes(q) ||
-        (e.model_name || '').toLowerCase().includes(q) ||
-        (e.tag_id || '').toLowerCase().includes(q)
-      )
+      // חיפוש סלחני: כל מילה צריכה להופיע באחד השדות
+      const ws = search.toLowerCase().replace(/[-_,.()]/g, ' ').split(/\s+/).filter(Boolean)
+      list = list.filter(e => {
+        const hay = [e.name, e.display_name_student, e.manufacturer, e.model_name, e.tag_id, e.category].join(' ').toLowerCase().replace(/[-_,.()]/g, ' ')
+        return ws.every(w => hay.includes(w))
+      })
     }
     return list
   }, [equipment, categoryFilter, search])

@@ -127,7 +127,7 @@ function AvailabilityBadge({ avail }) {
 
 function KitForm({ initial, onSubmit, onClose, loading, allEquipment }) {
   const [form, setForm] = useState({
-    name: '', name_en: '', description: '', category: '',
+    name: '', display_name_student: '', name_en: '', description: '', category: '',
     min_year: 1, max_year: 4, image_url: '', items: [], ...initial
   })
   // kind מפורש: 'equipment' (פריט מהמלאי) או 'custom' (טקסט חופשי)
@@ -170,6 +170,13 @@ function KitForm({ initial, onSubmit, onClose, loading, allEquipment }) {
           <label className="block text-sm font-semibold text-slate-700 mb-1">שם הערכה (עברית) *</label>
           <input required value={form.name} onChange={e => set('name', e.target.value)}
             className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:ring-2 focus:ring-primary-500" />
+        </div>
+        <div className="col-span-2">
+          <label className="block text-sm font-semibold text-slate-700 mb-1">שם לסטודנט</label>
+          <input value={form.display_name_student || ''} onChange={e => set('display_name_student', e.target.value)}
+            placeholder="למשל: מצלמה C100 — ערכות עם אותו שם יופיעו לסטודנט כשורה אחת"
+            className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:ring-2 focus:ring-primary-500" />
+          <p className="text-[11px] text-slate-400 mt-1">ריק = הסטודנט רואה את שם הערכה. המחסן בוחר בהוצאה איזו ערכה מהקבוצה יוצאת.</p>
         </div>
         <div>
           <label className="block text-sm font-semibold text-slate-700 mb-1">קטגוריה *</label>
@@ -406,7 +413,12 @@ export default function KitsPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {kits
           .filter(k => !categoryFilter || k.category === categoryFilter)
-          .filter(k => !searchKit || k.name.toLowerCase().includes(searchKit.toLowerCase()))
+          .filter(k => {
+            const ws = searchKit.toLowerCase().replace(/[-_,.()]/g, ' ').split(/\s+/).filter(Boolean)
+            if (!ws.length) return true
+            const hay = [k.name, k.display_name_student, k.category, ...(k.items || []).map(i => i.equipment?.name || i.custom_name)].join(' ').toLowerCase().replace(/[-_,.()]/g, ' ')
+            return ws.every(w => hay.includes(w))
+          })
           .map(kit => (
           <div key={kit.id} className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 flex flex-col gap-4 card-hover">
             {kit.image_url && (
@@ -420,6 +432,7 @@ export default function KitsPage() {
             <div className="flex items-start justify-between">
               <div className="flex-1">
                 <h3 className="font-bold text-slate-800 text-base leading-tight">{kit.name}</h3>
+                {kit.display_name_student && <p className="text-xs text-violet-600 mt-0.5">לסטודנט: {kit.display_name_student}</p>}
                 {kit.description && <p className="text-xs text-slate-500 mt-1 line-clamp-2">{kit.description}</p>}
               </div>
               <span className={`text-xs px-2 py-1 rounded-lg font-medium mr-2 flex-shrink-0 ${catColor[kit.category] || 'bg-slate-100 text-slate-600'}`}>

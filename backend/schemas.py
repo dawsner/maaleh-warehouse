@@ -155,6 +155,7 @@ class KitItemOut(BaseModel):
 
 class KitBase(BaseModel):
     name: str
+    display_name_student: Optional[str] = None  # שם שהסטודנט רואה — ערכות עם אותו שם מקובצות לשורה אחת
     name_en: Optional[str] = None
     description: Optional[str] = None
     category: str
@@ -169,6 +170,7 @@ class KitCreate(KitBase):
 
 class KitUpdate(BaseModel):
     name: Optional[str] = None
+    display_name_student: Optional[str] = None
     name_en: Optional[str] = None
     description: Optional[str] = None
     category: Optional[str] = None
@@ -266,6 +268,14 @@ class OrderItemCreate(BaseModel):
     kit_id: Optional[int] = None
     equipment_id: Optional[int] = None
     quantity: int = 1
+    # מנהל בלבד: הוספה ישירות לעמודת "יצא" (הוזמן=0, יצא=quantity_issued; בערכה — יצא=כמות נדרשת)
+    as_issued: Optional[bool] = None
+    quantity_issued: Optional[int] = None
+
+
+class SwapRequest(BaseModel):
+    new_kit_id: Optional[int] = None
+    new_equipment_id: Optional[int] = None
 
 
 class OrderItemUpdate(BaseModel):

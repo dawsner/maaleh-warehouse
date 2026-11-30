@@ -142,6 +142,8 @@ export const ordersAPI = {
   updateItem: (id, itemId, data) => api.put(`/orders/${id}/items/${itemId}`, data),
   removeItem: (id, itemId) => api.delete(`/orders/${id}/items/${itemId}`),
   removeKit: (id, kitId) => api.delete(`/orders/${id}/kits/${kitId}`),
+  swapKit: (id, kitId, newKitId) => api.put(`/orders/${id}/kits/${kitId}/swap`, { new_kit_id: newKitId }),
+  swapItem: (id, itemId, newEqId) => api.put(`/orders/${id}/items/${itemId}/swap`, { new_equipment_id: newEqId }),
   markItemReturned: (id, itemId) => api.put(`/orders/${id}/items/${itemId}`, { mark_returned: true }),
   // מעברי סטטוס — מחזור החיים החדש:
   // draft → submit → pending → mark_ready → ready → check_out → checked_out → mark_returned → returned → close

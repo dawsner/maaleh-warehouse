@@ -62,6 +62,7 @@ class Kit(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=False)
+    display_name_student = Column(String, nullable=True)  # שם לסטודנט — מקבץ כמה ערכות לשורה אחת
     name_en = Column(String, nullable=True)
     description = Column(Text, nullable=True)
     category = Column(String, nullable=False)

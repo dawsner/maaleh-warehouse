@@ -42,6 +42,13 @@ def _run_migrations():
                 conn.execute(text("ALTER TABLE equipment ADD COLUMN tags TEXT"))
                 print("[migration] Added equipment.tags")
 
+    if 'kits' in inspector.get_table_names():
+        cols = {c['name'] for c in inspector.get_columns('kits')}
+        if 'display_name_student' not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE kits ADD COLUMN display_name_student VARCHAR"))
+                print("[migration] Added kits.display_name_student")
+
     if 'users' in inspector.get_table_names():
         cols = {c['name'] for c in inspector.get_columns('users')}
         with engine.begin() as conn:
