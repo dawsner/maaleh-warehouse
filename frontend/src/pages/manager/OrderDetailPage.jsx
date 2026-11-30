@@ -19,6 +19,12 @@ const TABS = [
 ]
 
 /** Input של כמות עם debounce. accent קובע צבע + תצוגה. allowEmpty=true → null מציג "—". */
+// מיון לפי קטגוריה ואז שם (עברית)
+const _byCat = (a, b) => (a.category || '').localeCompare(b.category || '', 'he') || (a.name || '').localeCompare(b.name || '', 'he')
+const _lineCat = (it) => it.kit?.category || it.equipment?.category || ''
+const _lineName = (it) => it.kit?.name || it.equipment?.name || ''
+const _byLineCat = (a, b) => _lineCat(a).localeCompare(_lineCat(b), 'he') || _lineName(a).localeCompare(_lineName(b), 'he')
+
 function QtyInput({ value, max, onChange, disabled, accent = 'requested', allowEmpty = false }) {
   // local יכול להיות '' (ריק) או מספר; null מתורגם ל''
   const toLocal = (v) => (v === null || v === undefined) ? (allowEmpty ? '' : 0) : v
@@ -295,12 +301,16 @@ export default function OrderDetailPage() {
   const kitName = (kid) => (allKits.find(k => k.id === kid) || {}).name || 'ערכה'
 
   const filteredKits = useMemo(() => {
+    const _f = () => {
     if (!search) return allKits
     const q = search.toLowerCase()
     return allKits.filter(k => k.name.toLowerCase().includes(q) || (k.category||'').toLowerCase().includes(q))
+    }
+    return [...(_f() || [])].sort(_byCat)
   }, [allKits, search])
 
   const filteredEq = useMemo(() => {
+    const _f = () => {
     if (!search) return allEquipment
     const q = search.toLowerCase()
     return allEquipment.filter(e =>
@@ -309,6 +319,8 @@ export default function OrderDetailPage() {
       (e.manufacturer||'').toLowerCase().includes(q) ||
       (e.tag_id||'').toLowerCase().includes(q)
     )
+    }
+    return [...(_f() || [])].sort(_byCat)
   }, [allEquipment, search])
 
   const saveDetails = async () => {
@@ -530,7 +542,7 @@ export default function OrderDetailPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-50">
-                {order.items.map(it => {
+                {[...order.items].sort(_byLineCat).map(it => {
                   const isKit = !!it.kit
                   const name = it.kit?.name || it.equipment?.name || 'פריט'
                   const cat = it.kit?.category || it.equipment?.category || '—'

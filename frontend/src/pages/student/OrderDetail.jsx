@@ -23,6 +23,12 @@ const TABS = [
 /**
  * Input של כמות עם debounce + accent (צבע) + allowEmpty (לעמודות יצא/חזר).
  */
+// מיון לפי קטגוריה ואז שם (עברית)
+const _byCat = (a, b) => (a.category || '').localeCompare(b.category || '', 'he') || (a.name || '').localeCompare(b.name || '', 'he')
+const _lineCat = (it) => it.kit?.category || it.equipment?.category || ''
+const _lineName = (it) => it.kit?.name || it.equipment?.name || ''
+const _byLineCat = (a, b) => _lineCat(a).localeCompare(_lineCat(b), 'he') || _lineName(a).localeCompare(_lineName(b), 'he')
+
 function QtyInput({ value, max, onChange, disabled, accent = 'requested', allowEmpty = false }) {
   const toLocal = (v) => (v === null || v === undefined) ? (allowEmpty ? '' : 0) : v
   const [local, setLocal] = useState(toLocal(value))
@@ -203,14 +209,18 @@ export default function OrderDetail() {
   const kitName = (kid) => (allKits.find(k => k.id === kid) || {}).name || 'ערכה'
 
   const filteredKits = useMemo(() => {
+    const _f = () => {
     let list = allKits
     if (categoryFilter) list = list.filter(k => k.category === categoryFilter)
     if (!search) return list
     const q = search.toLowerCase()
     return list.filter(k => k.name.toLowerCase().includes(q) || (k.category||'').toLowerCase().includes(q))
+    }
+    return [...(_f() || [])].sort(_byCat)
   }, [allKits, search, categoryFilter])
 
   const filteredEq = useMemo(() => {
+    const _f = () => {
     let list = allEquipment
     if (categoryFilter) list = list.filter(e => e.category === categoryFilter)
     if (!search) return list
@@ -221,6 +231,8 @@ export default function OrderDetail() {
       (e.manufacturer||'').toLowerCase().includes(q) ||
       (e.tag_id||'').toLowerCase().includes(q)
     )
+    }
+    return [...(_f() || [])].sort(_byCat)
   }, [allEquipment, search, categoryFilter])
 
   // רשימת כל הקטגוריות (משתי הרשימות) — לסינון
@@ -321,6 +333,18 @@ export default function OrderDetail() {
             )}
           </h1>
         </div>
+        {order.status === 'draft' && (
+          <button
+            onClick={async () => {
+              if (!order.items?.length) { alert('הוסף לפחות פריט אחד לפני שליחה'); return }
+              try { await ordersAPI.submit(id); load(true, true) }
+              catch (e) { alert(e.response?.data?.detail || 'שגיאה') }
+            }}
+            className="bg-primary-600 hover:bg-primary-700 text-white font-bold px-5 py-2.5 rounded-xl text-sm shadow-md"
+          >
+            📨 שלח למחסן{order.items?.length ? ` (${order.items.length})` : ''}
+          </button>
+        )}
         {order.status === 'pending' && (
           <button onClick={handleCancel} className="bg-red-50 hover:bg-red-100 text-red-600 text-sm font-bold px-4 py-2 rounded-xl">
             בטל הזמנה
@@ -331,18 +355,8 @@ export default function OrderDetail() {
       {order.status === 'draft' && (
         <div className="bg-amber-50 border-2 border-amber-300 rounded-xl px-4 py-3 text-sm text-amber-900 flex items-center justify-between gap-3 flex-wrap">
           <div>
-            <strong>📝 טיוטה — לא נשלח עדיין למחסן.</strong> מלא את הפרטים, הוסף פריטים, ולחץ "שלח למחסן".
+            <strong>📝 טיוטה — לא נשלח עדיין למחסן.</strong> מלא את הפרטים, הוסף פריטים, ולחץ "שלח למחסן" (למעלה).
           </div>
-          <button
-            onClick={async () => {
-              if (!order.items?.length) { alert('הוסף לפחות פריט אחד לפני שליחה'); return }
-              try { await ordersAPI.submit(id); load(true, true) }
-              catch (e) { alert(e.response?.data?.detail || 'שגיאה') }
-            }}
-            className="bg-primary-600 hover:bg-primary-700 text-white font-bold px-4 py-2 rounded-xl text-sm shadow-sm"
-          >
-            📨 שלח למחסן
-          </button>
         </div>
       )}
       {order.status === 'pending' && (
@@ -601,7 +615,7 @@ export default function OrderDetail() {
                   </tr>
                 )
               })}
-              {tab === 'order' && order.items.map(it => {
+              {tab === 'order' && [...order.items].sort(_byLineCat).map(it => {
                 const isKit = !!it.kit
                 const name = it.kit?.name || it.equipment?.name || 'פריט'
                 const cat = it.kit?.category || it.equipment?.category || '—'

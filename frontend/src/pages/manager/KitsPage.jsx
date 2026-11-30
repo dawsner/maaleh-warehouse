@@ -130,10 +130,12 @@ function KitForm({ initial, onSubmit, onClose, loading, allEquipment }) {
     name: '', name_en: '', description: '', category: '',
     min_year: 1, max_year: 4, image_url: '', items: [], ...initial
   })
+  // kind מפורש: 'equipment' (פריט מהמלאי) או 'custom' (טקסט חופשי)
   const [items, setItems] = useState(initial?.items?.map(i => ({
-    equipment_id: i.equipment_id,
-    custom_name: i.custom_name,
-    quantity_needed: i.quantity_needed
+    kind: i.equipment_id ? 'equipment' : 'custom',
+    equipment_id: i.equipment_id || null,
+    custom_name: i.custom_name || '',
+    quantity_needed: i.quantity_needed || 1
   })) || [])
   const [imgError, setImgError] = useState(false)
 
@@ -142,15 +144,22 @@ function KitForm({ initial, onSubmit, onClose, loading, allEquipment }) {
     setForm(f => ({ ...f, [k]: v }))
   }
 
-  const addItem = () => setItems(prev => [...prev, { equipment_id: '', custom_name: '', quantity_needed: 1 }])
-  const addCustomItem = () => setItems(prev => [...prev, { equipment_id: null, custom_name: '', quantity_needed: 1 }])
+  const addItem = () => setItems(prev => [...prev, { kind: 'equipment', equipment_id: null, custom_name: '', quantity_needed: 1 }])
+  const addCustomItem = () => setItems(prev => [...prev, { kind: 'custom', equipment_id: null, custom_name: '', quantity_needed: 1 }])
   const removeItem = (idx) => setItems(prev => prev.filter((_, i) => i !== idx))
   const updateItem = (idx, key, val) => setItems(prev => prev.map((item, i) => i === idx ? { ...item, [key]: val } : item))
 
   const handleSubmit = (e) => {
     e.preventDefault()
     // מסננים פריטים ריקים; שומרים רק פריטי ציוד אמיתי או פריטים חופשיים עם שם
-    const validItems = items.filter(i => i.equipment_id || (i.custom_name && i.custom_name.trim()))
+    const empty = items.filter(i => i.kind === 'equipment' ? !i.equipment_id : !(i.custom_name || '').trim())
+    if (empty.length) {
+      alert(`יש ${empty.length} שורות ריקות בערכה — בחר פריט מהרשימה או מחק את השורה`)
+      return
+    }
+    const validItems = items.map(i => i.kind === 'equipment'
+      ? { equipment_id: i.equipment_id, custom_name: null, quantity_needed: Math.max(1, i.quantity_needed || 1) }
+      : { equipment_id: null, custom_name: i.custom_name.trim(), quantity_needed: Math.max(1, i.quantity_needed || 1) })
     onSubmit({ ...form, items: validItems })
   }
 
@@ -236,8 +245,7 @@ function KitForm({ initial, onSubmit, onClose, loading, allEquipment }) {
         </div>
         <div className="space-y-2">
           {items.map((item, idx) => {
-            const isCustom = item.equipment_id === null || item.equipment_id === undefined && item.custom_name !== undefined
-            const isFreeText = item.equipment_id === null || (!item.equipment_id && item.custom_name !== undefined)
+            const isFreeText = item.kind === 'custom'
             return (
               <div key={idx} className={`flex gap-2 items-center rounded-xl p-3 ${isFreeText ? 'bg-amber-50 border border-amber-200' : 'bg-slate-50'}`}>
                 {isFreeText ? (
@@ -256,7 +264,7 @@ function KitForm({ initial, onSubmit, onClose, loading, allEquipment }) {
                   />
                 )}
                 <input type="number" min="1" value={item.quantity_needed}
-                  onChange={e => updateItem(idx, 'quantity_needed', parseInt(e.target.value))}
+                  onChange={e => updateItem(idx, 'quantity_needed', parseInt(e.target.value) || 1)}
                   className="w-16 border border-slate-200 rounded-lg px-2 py-2 text-sm text-center focus:ring-2 focus:ring-primary-500 bg-white"
                 />
                 <button type="button" onClick={() => removeItem(idx)}
