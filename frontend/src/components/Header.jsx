@@ -2,6 +2,7 @@ import React from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { useNavigate } from 'react-router-dom'
 import NotificationBell from './NotificationBell'
+import { useStudyYears, yearName } from '../lib/years'
 
 export default function Header({ onMenuToggle }) {
   const { user, logout } = useAuth()
@@ -12,7 +13,7 @@ export default function Header({ onMenuToggle }) {
     navigate('/login')
   }
 
-  const yearLabels = { 1: 'שנה א\'', 2: 'שנה ב\'', 3: 'שנה ג\'', 4: 'שנה ד\'' }
+  const years = useStudyYears()
 
   return (
     <header className="bg-white border-b border-slate-200 h-16 flex items-center justify-between px-3 sm:px-6 sticky top-0 z-30">
@@ -36,7 +37,7 @@ export default function Header({ onMenuToggle }) {
         <div className="hidden sm:block text-right">
           <p className="text-sm font-semibold text-slate-800 leading-tight">{user?.name}</p>
           <p className="text-xs text-slate-500">
-            {user?.role === 'admin' ? 'מנהל מחסן' : yearLabels[user?.year] || 'סטודנט'}
+            {user?.role === 'admin' ? 'מנהל מחסן' : yearName(years, user?.year) || 'סטודנט'}
           </p>
         </div>
         <div className="w-9 h-9 rounded-full bg-primary-600 text-white flex items-center justify-center font-bold text-sm flex-shrink-0">

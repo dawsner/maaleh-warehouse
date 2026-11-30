@@ -574,6 +574,7 @@ def mark_order_ready(
 @router.put("/{order_id}/check_out", response_model=schemas.OrderOut)
 def check_out_order(
     order_id: int,
+    payload: Optional[schemas.CheckOutRequest] = None,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user)
 ):
@@ -584,6 +585,11 @@ def check_out_order(
         raise HTTPException(status_code=403, detail="אין הרשאה")
     if o.status != "ready":
         raise HTTPException(status_code=400, detail=f"לא ניתן לחתום — הסטטוס הנוכחי הוא '{o.status}'")
+    accepted = bool(payload and payload.accept_terms)
+    if current_user.role == "student" and not accepted:
+        raise HTTPException(status_code=400, detail="יש לסמן שקראת ואתה מסכים לתקנון המחסן")
+    if accepted:
+        o.terms_accepted_at = datetime.utcnow()
 
     o.status = "checked_out"
     o.last_modified_at = datetime.utcnow()
@@ -1074,6 +1080,48 @@ def swap_item(
 
 
 # ----------------------------------------------------------------------------
+# PUT /orders/{id}/reopen — החייאת הזמנה שנסגרה / בוטלה / נדחתה
+# ----------------------------------------------------------------------------
+@router.put("/{order_id}/reopen", response_model=schemas.OrderOut)
+def reopen_order(
+    order_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    o = db.query(models.Order).filter(models.Order.id == order_id).first()
+    if not o:
+        raise HTTPException(status_code=404, detail="הזמנה לא נמצאה")
+    if o.status not in FINAL_STATUSES:
+        raise HTTPException(status_code=400, detail="ההזמנה לא סגורה")
+    if current_user.role != "admin":
+        # סטודנט יכול להחזיר רק הזמנה שלו שהוא עצמו ביטל — חוזרת לטיוטה
+        if o.student_id != current_user.id or o.status != "cancelled":
+            raise HTTPException(status_code=403, detail="רק המחסן יכול לפתוח מחדש הזמנה זו")
+        new_status = "draft"
+    elif o.status == "closed":
+        # אם כבר יצא ציוד — חוזרת ל"יצא", אחרת לממתינה
+        new_status = "checked_out" if any((it.quantity_issued or 0) > 0 for it in o.items) else "pending"
+    else:
+        new_status = "pending"
+    old = o.status
+    o.status = new_status
+    o.closed_at = None
+    o.closed_by = None
+    o.close_result = None
+    o.last_modified_at = datetime.utcnow()
+    log_activity(
+        db, user_id=current_user.id, action="order.reopened",
+        entity_type="order", entity_id=o.id,
+        description=f"{current_user.name} פתח מחדש את ההזמנה #{o.id} ({old} → {new_status})",
+    )
+    if current_user.role == "admin" and o.student_id:
+        notify(db, user_id=o.student_id, type_="order_reopened", title="ההזמנה נפתחה מחדש",
+               body=f"הזמנה #{o.id} נפתחה מחדש על ידי המחסן", link=f"/student/orders/{o.id}")
+    db.commit()
+    return _enrich(_orders_query(db).filter(models.Order.id == order_id).first())
+
+
+# ----------------------------------------------------------------------------
 # PUT /orders/{id}/approve — אישור מנהל
 # ----------------------------------------------------------------------------
 @router.put("/{order_id}/approve", response_model=schemas.OrderOut)
@@ -1204,6 +1252,14 @@ def close_order(
     if o.status in FINAL_STATUSES:
         raise HTTPException(status_code=400, detail="ההזמנה כבר נסגרה")
 
+    # סגור תקין / סגור עם פער: כל מה שיצא חזר?
+    gap = False
+    for it in o.items:
+        out = it.quantity_issued if it.quantity_issued is not None else (it.quantity or 0)
+        if (it.quantity_returned or 0) < out:
+            gap = True
+            break
+    o.close_result = "gap" if gap else "ok"
     o.status = "closed"
     o.closed_at = datetime.utcnow()
     o.closed_by = current_user.id
@@ -1211,7 +1267,7 @@ def close_order(
     log_activity(
         db, user_id=current_user.id, action="order.closed",
         entity_type="order", entity_id=o.id,
-        description=f"{current_user.name} סגר את ההזמנה #{o.id}",
+        description=f"{current_user.name} סגר את ההזמנה #{o.id} — " + ("עם פער" if gap else "תקין"),
     )
     notify(
         db, user_id=o.student_id, type_="order_closed",

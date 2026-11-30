@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react'
+import { useStudyYears, yearName, parseYears } from '../../lib/years'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { equipmentAPI, exportsAPI, downloadBlob, ordersAPI, kitsAPI } from '../../api'
 import Modal from '../../components/Modal'
@@ -239,9 +240,9 @@ const CATEGORY_ICON = {
 }
 const iconForCategory = (cat) => CATEGORY_ICON[cat] || '📦'
 
-const YEAR_OPTIONS = [1, 2, 3, 4, 5]
 
 function EquipmentForm({ initial, onSubmit, onClose, loading, existingCategories = [] }) {
+  const studyYears = useStudyYears()
   const [form, setForm] = useState({
     name: '', category: '', quantity: 1, insured: false,
     price: 0, location: '', manufacturer: '', model_name: '',
@@ -396,7 +397,7 @@ function EquipmentForm({ initial, onSubmit, onClose, loading, existingCategories
         <div className="col-span-2">
           <label className="block text-sm font-semibold text-slate-700 mb-2">מי רשאי להוציא? (סמן שנים ספציפיות)</label>
           <div className="flex gap-2 flex-wrap">
-            {YEAR_OPTIONS.map(y => {
+            {studyYears.filter(sy => sy.active).map(sy => { const y = sy.id
               const currentYears = (form.allowed_years || '').split(',').filter(Boolean).map(Number)
               const isChecked = currentYears.length === 0
                 ? (y >= (form.min_year || 1) && y <= (form.max_year || 4))
@@ -412,7 +413,7 @@ function EquipmentForm({ initial, onSubmit, onClose, loading, existingCategories
                         for (let year = (form.min_year || 1); year <= (form.max_year || 4); year++) cur.add(year)
                       }
                       if (e.target.checked) cur.add(y); else cur.delete(y)
-                      set('allowed_years', Array.from(cur).sort().join(','))
+                      set('allowed_years', Array.from(cur).sort((a, b) => a - b).join(','))
                       // גם מעדכן min/max כברירת מחדל לתאימות אחורה
                       if (cur.size > 0) {
                         const yrs = Array.from(cur).sort((a, b) => a - b)
@@ -421,13 +422,13 @@ function EquipmentForm({ initial, onSubmit, onClose, loading, existingCategories
                       }
                     }}
                     className="w-4 h-4" />
-                  <span className="text-sm font-bold">שנה {y}</span>
+                  <span className="text-sm font-bold">{sy.name}</span>
                 </label>
               )
             })}
           </div>
           <p className="text-[11px] text-slate-500 mt-2">
-            תוכל לבחור שנים לא רציפות — למשל שנה א׳ + ג׳ בלי ב׳
+            תוכל לבחור שנים/מסלולים לא רציפים — למשל שנה א׳ + ג׳ בלי ב׳. רשימת השנים והמסלולים מנוהלת בעמוד הגדרות.
           </p>
         </div>
         <div className="col-span-2 grid grid-cols-2 gap-3">
@@ -521,7 +522,7 @@ export default function EquipmentPage() {
     setImportError('')
     try {
       const r = await equipmentAPI.importCsv(importFile, false)
-      alert(`יובאו ${r.data.imported} פריטי ציוד בהצלחה!`)
+      alert(`הייבוא הושלם: ${r.data.imported} פריטים חדשים, ${r.data.updated || 0} עודכנו` + (r.data.kit_links ? `, ${r.data.kit_links} שיוכים לערכות` : ''))
       setImportOpen(false)
       setImportFile(null)
       setImportPreview(null)
@@ -972,7 +973,7 @@ export default function EquipmentPage() {
                     )}
                     {isColActive('allowed_years') && (
                       <td className="px-4 py-3 text-xs text-slate-600">
-                        {item.allowed_years || `${item.min_year || 1}-${item.max_year || 4}`}
+                        {item.allowed_years ? parseYears(item.allowed_years).map(i => yearName(null, i)).join(', ') : 'כולם'}
                       </td>
                     )}
                     {isColActive('is_key_product') && (
@@ -1125,6 +1126,10 @@ export default function EquipmentPage() {
               <li>פתח באקסל, מלא את השורות, ושמור בתור CSV (UTF-8).</li>
               <li>העלה את הקובץ, בדוק את התצוגה המקדימה, ואשר.</li>
             </ol>
+            <p className="text-xs text-blue-800 mt-2">
+              הייבוא <strong>לא מוחק כלום</strong>: פריט שכבר קיים (לפי שם) מתעדכן בשדות שמולאו בקובץ, ופריט חדש מתווסף.
+              שורות עם אותו שם מתאחדות (הכמויות מצטברות). עמודת "סימון ערכה" (אפשר כמה, מופרדות בפסיק) משייכת את הפריט לערכות.
+            </p>
             <button onClick={handleDownloadTemplate}
               className="mt-2 text-blue-700 hover:text-blue-800 font-bold text-sm underline">
               📥 הורד תבנית CSV ריקה
@@ -1164,10 +1169,14 @@ export default function EquipmentPage() {
 
           {importPreview && (
             <div className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-3">
                 <div className="bg-green-50 rounded-xl p-3 text-center">
-                  <p className="text-xs text-green-600 font-medium">תקין לייבוא</p>
-                  <p className="text-2xl font-extrabold text-green-700">{importPreview.valid_count}</p>
+                  <p className="text-xs text-green-600 font-medium">פריטים חדשים</p>
+                  <p className="text-2xl font-extrabold text-green-700">{importPreview.new_count ?? importPreview.valid_count}</p>
+                </div>
+                <div className="bg-sky-50 rounded-xl p-3 text-center">
+                  <p className="text-xs text-sky-600 font-medium">קיימים — יעודכנו</p>
+                  <p className="text-2xl font-extrabold text-sky-700">{importPreview.update_count ?? 0}</p>
                 </div>
                 <div className="bg-red-50 rounded-xl p-3 text-center">
                   <p className="text-xs text-red-600 font-medium">שגיאות</p>
@@ -1194,6 +1203,7 @@ export default function EquipmentPage() {
                     <table className="w-full text-xs">
                       <thead className="bg-slate-50 sticky top-0">
                         <tr>
+                          <th className="text-right px-3 py-2 font-semibold">פעולה</th>
                           <th className="text-right px-3 py-2 font-semibold">שם</th>
                           <th className="text-right px-3 py-2 font-semibold">קטגוריה</th>
                           <th className="text-right px-3 py-2 font-semibold">כמות</th>
@@ -1203,6 +1213,7 @@ export default function EquipmentPage() {
                       <tbody className="divide-y">
                         {importPreview.rows.map((r, i) => (
                           <tr key={i}>
+                            <td className={`px-3 py-1.5 font-bold ${r._action === 'עדכון' ? 'text-sky-700' : 'text-green-700'}`}>{r._action || 'חדש'}</td>
                             <td className="px-3 py-1.5">{r.name}</td>
                             <td className="px-3 py-1.5">{r.category}</td>
                             <td className="px-3 py-1.5">{r.quantity}</td>

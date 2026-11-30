@@ -92,10 +92,11 @@ def _create_single_loan(
         if not kit_target:
             raise HTTPException(status_code=404, detail=f"ערכה {item.kit_id} לא נמצאה")
         if student.year:
-            if student.year < kit_target.min_year or student.year > kit_target.max_year:
+            from routers.kits import kit_allows_year
+            if not kit_allows_year(kit_target, student.year):
                 raise HTTPException(
                     status_code=400,
-                    detail=f"הערכה '{kit_target.name}' זמינה לשנים {kit_target.min_year}-{kit_target.max_year} בלבד"
+                    detail=f"הערכה '{kit_target.name}' לא זמינה לשנה/מסלול שלך"
                 )
     else:
         equipment_target = db.query(models.Equipment).filter(

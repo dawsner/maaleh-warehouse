@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { useStudyYears, yearName, parseYears } from '../../lib/years'
 import { useNavigate } from 'react-router-dom'
 import { usersAPI, ordersAPI, reportsAPI, activityAPI } from '../../api'
 import StatusBadge from '../../components/StatusBadge'
@@ -20,6 +21,7 @@ function StatCard({ icon, label, value, color, onClick }) {
 }
 
 export default function ManagerDashboard() {
+  const studyYears = useStudyYears()
   const [stats, setStats] = useState(null)
   const [pendingLoans, setPendingLoans] = useState([])
   const [report, setReport] = useState(null)
@@ -49,7 +51,7 @@ export default function ManagerDashboard() {
     load()
   }, [])
 
-  const yearLabel = (y) => y ? `שנה ${['א', 'ב', 'ג', 'ד'][y - 1] || y}` : ''
+  const yearLabel = (y) => yearName(null, y) || '—'
 
   if (loading) {
     return (

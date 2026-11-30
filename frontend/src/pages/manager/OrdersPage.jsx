@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react'
+import { useStudyYears, yearName, parseYears } from '../../lib/years'
 import { Link } from 'react-router-dom'
 import { ordersAPI, ORDER_STATUS_META } from '../../api'
 import { format } from 'date-fns'
 
 const fmtDate = (d) => d ? format(new Date(d), 'dd/MM/yyyy') : '—'
-const yearLabel = (y) => y ? `שנה ${['','א','ב','ג','ד'][y] || y}'` : '—'
+const yearLabel = (y) => yearName(null, y) || '—'
 
 const TABS = [
   { key: 'pending',                       label: 'הוזמן',  color: 'sky' },
@@ -19,6 +20,7 @@ function StatusPill({ status }) {
 }
 
 export default function OrdersPage() {
+  const studyYears = useStudyYears()
   const [tab, setTab] = useState('pending')
   const [orders, setOrders] = useState([])
   const [loading, setLoading] = useState(true)
@@ -99,6 +101,8 @@ export default function OrdersPage() {
                   <div className="flex items-center gap-2 flex-wrap">
                     <h3 className="font-bold text-slate-800">הזמנה #{o.id}</h3>
                     <StatusPill status={o.status} />
+                    {o.status === 'closed' && o.close_result === 'gap' && <span className="text-[10px] bg-rose-600 text-white px-2 py-0.5 rounded font-bold">סגור עם פער</span>}
+                    {o.status === 'closed' && o.close_result === 'ok' && <span className="text-[10px] bg-emerald-600 text-white px-2 py-0.5 rounded font-bold">סגור תקין</span>}
                     {o.is_overdue && (
                       <span className="text-[10px] bg-rose-100 text-rose-700 px-2 py-0.5 rounded font-bold">
                         ⚠️ באיחור {o.days_overdue} ימים

@@ -156,6 +156,7 @@ class KitItemOut(BaseModel):
 class KitBase(BaseModel):
     name: str
     display_name_student: Optional[str] = None  # שם שהסטודנט רואה — ערכות עם אותו שם מקובצות לשורה אחת
+    allowed_years: Optional[str] = None          # "1,3,7" — מי רשאי להזמין; ריק = לפי min/max
     name_en: Optional[str] = None
     description: Optional[str] = None
     category: str
@@ -171,6 +172,7 @@ class KitCreate(KitBase):
 class KitUpdate(BaseModel):
     name: Optional[str] = None
     display_name_student: Optional[str] = None
+    allowed_years: Optional[str] = None
     name_en: Optional[str] = None
     description: Optional[str] = None
     category: Optional[str] = None
@@ -351,6 +353,8 @@ class OrderOut(BaseModel):
     loan_date: Optional[datetime] = None
     due_date: Optional[datetime] = None
     closed_at: Optional[datetime] = None
+    close_result: Optional[str] = None
+    terms_accepted_at: Optional[datetime] = None
     production_name: Optional[str] = None
     crew: Optional[List[CrewMember]] = None  # parsed JSON
     notes: Optional[str] = None
@@ -385,3 +389,27 @@ class OrderOut(BaseModel):
             except Exception:
                 return None
         return v
+
+
+class CheckOutRequest(BaseModel):
+    accept_terms: Optional[bool] = None
+
+
+class StudyYearIn(BaseModel):
+    name: str
+    sort_order: Optional[int] = None
+    active: Optional[bool] = None
+
+
+class StudyYearOut(BaseModel):
+    id: int
+    name: str
+    sort_order: int = 0
+    active: bool = True
+
+    class Config:
+        from_attributes = True
+
+
+class SettingsIn(BaseModel):
+    terms_url: Optional[str] = None

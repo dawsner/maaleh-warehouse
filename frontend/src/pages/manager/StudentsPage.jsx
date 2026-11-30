@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react'
+import { useStudyYears, yearName } from '../../lib/years'
 import { usersAPI, exportsAPI, downloadBlob, USER_STATUS_META, USER_ROLE_META } from '../../api'
 import Modal from '../../components/Modal'
 
-const YEAR_NAMES = { 1: "א'", 2: "ב'", 3: "ג'", 4: "ד'", 5: "ה'" }
 
 function StudentForm({ initial, onSubmit, onClose, loading }) {
+  const studyYears = useStudyYears()
   const [form, setForm] = useState({
     name: '', email: '', password: '', role: 'student',
     year: 1, student_id: '', phone: '', status: 'active', ...initial
@@ -37,10 +38,10 @@ function StudentForm({ initial, onSubmit, onClose, loading }) {
         {form.role === 'student' && (
           <>
             <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1">שנת לימוד</label>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">שנה / מסלול</label>
               <select value={form.year || 1} onChange={e => set('year', parseInt(e.target.value))}
                 className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:ring-2 focus:ring-primary-500">
-                {[1,2,3,4,5].map(y => <option key={y} value={y}>שנה {YEAR_NAMES[y]}</option>)}
+                {studyYears.filter(y => y.active || y.id === form.year).map(y => <option key={y.id} value={y.id}>{y.name}</option>)}
               </select>
             </div>
             <div>
@@ -89,6 +90,7 @@ function StudentForm({ initial, onSubmit, onClose, loading }) {
 }
 
 function BulkActionModal({ open, onClose, count, onSubmit }) {
+  const studyYears = useStudyYears()
   const [action, setAction] = useState('year')
   const [year, setYear] = useState(2)
   const [status, setStatus] = useState('active')
@@ -109,7 +111,7 @@ function BulkActionModal({ open, onClose, count, onSubmit }) {
           <label className="block text-sm font-semibold text-slate-700 mb-1">מה לשנות?</label>
           <select value={action} onChange={e => setAction(e.target.value)}
             className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm">
-            <option value="year">שנת לימוד</option>
+            <option value="year">שנה / מסלול</option>
             <option value="status">סטטוס</option>
           </select>
         </div>
@@ -119,7 +121,7 @@ function BulkActionModal({ open, onClose, count, onSubmit }) {
             <label className="block text-sm font-semibold text-slate-700 mb-1">העבר ל-</label>
             <select value={year} onChange={e => setYear(e.target.value)}
               className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm">
-              {[1,2,3,4,5].map(y => <option key={y} value={y}>שנה {y}</option>)}
+              {studyYears.filter(y => y.active).map(y => <option key={y.id} value={y.id}>{y.name}</option>)}
             </select>
           </div>
         )}
@@ -172,6 +174,7 @@ function ActiveLoansCell({ userId }) {
 }
 
 export default function StudentsPage() {
+  const studyYears = useStudyYears()
   const [students, setStudents] = useState([])
   const [roleFilter, setRoleFilter] = useState('student')  // student | admin | lecturer
   const [statusFilter, setStatusFilter] = useState('')      // '' | active | graduate | blocked
@@ -348,7 +351,7 @@ export default function StudentsPage() {
                   <p className="text-xs text-slate-500 truncate" dir="ltr">{student.email}</p>
                 </div>
                 <span className="text-xs bg-blue-50 text-blue-700 px-2 py-1 rounded-lg font-medium flex-shrink-0">
-                  שנה {YEAR_NAMES[student.year] || student.year}
+                  {yearName(studyYears, student.year)}
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-1 mt-3 text-xs">
@@ -410,7 +413,7 @@ export default function StudentsPage() {
                       <td className="px-4 py-3">
                         {student.year ? (
                           <span className="text-xs bg-blue-50 text-blue-700 px-2 py-1 rounded-lg font-medium">
-                            שנה {YEAR_NAMES[student.year] || student.year}
+                            {yearName(studyYears, student.year)}
                           </span>
                         ) : <span className="text-xs text-slate-400">—</span>}
                       </td>

@@ -3,6 +3,7 @@ import { NavLink, useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { useCart } from '../contexts/CartContext'
 import Logo from './Logo'
+import { useStudyYears, yearName } from '../lib/years'
 
 const managerNav = [
   { to: '/manager', label: 'לוח בקרה', icon: '📊', end: true },
@@ -11,6 +12,7 @@ const managerNav = [
   { group: 'ניהול', icon: '⚙️', children: [
     { to: '/manager/equipment', label: 'ציוד וערכות', icon: '📦' },
     { to: '/manager/students',  label: 'משתמשים',     icon: '👥' },
+    { to: '/manager/settings',  label: 'הגדרות',      icon: '🛠️' },
   ]},
 ]
 
@@ -24,6 +26,7 @@ export default function Sidebar({ role, isOpen, onClose }) {
   const navigate = useNavigate()
   const cart = useCart()
   const navItems = role === 'admin' ? managerNav : studentNav
+  const years = useStudyYears()
   const [openGroups, setOpenGroups] = useState({ 'ניהול': true })  // פתוח כברירת מחדל
 
   const handleLogout = () => {
@@ -125,7 +128,7 @@ export default function Sidebar({ role, isOpen, onClose }) {
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-slate-700 truncate">{user?.name}</p>
               <p className="text-xs text-slate-500">
-                {role === 'admin' ? 'מנהל מחסן' : `שנה ${user?.year || ''}`}
+                {role === 'admin' ? 'מנהל מחסן' : (yearName(years, user?.year) || 'סטודנט')}
               </p>
             </div>
           </div>

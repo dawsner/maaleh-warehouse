@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
+import { useStudyYears, yearName, parseYears } from '../../lib/years'
 import { kitsAPI, equipmentAPI } from '../../api'
 import Modal from '../../components/Modal'
 import { InventoryTabs } from './EquipmentPage'
@@ -108,12 +109,13 @@ function EquipmentPicker({ value, onChange, allEquipment }) {
 }
 
 const CATEGORIES = ['מצלמה', 'סאונד', 'תאורה', 'עדשות', 'אביזרים', 'מוניטורים']
-const YEAR_NAMES = { 1: "א'", 2: "ב'", 3: "ג'", 4: "ד'" }
-
-function YearBadge({ min, max }) {
-  if (min === 1 && max === 4) return <span className="text-xs bg-blue-50 text-blue-700 px-2 py-1 rounded-lg font-medium">כל השנים</span>
-  if (min === max) return <span className="text-xs bg-purple-50 text-purple-700 px-2 py-1 rounded-lg font-medium">שנה {YEAR_NAMES[min]} בלבד</span>
-  return <span className="text-xs bg-slate-100 text-slate-600 px-2 py-1 rounded-lg font-medium">שנה {YEAR_NAMES[min]}'-{YEAR_NAMES[max]}'</span>
+function YearBadge({ kit }) {
+  const years = useStudyYears()
+  if (kit.allowed_years) {
+    return <span className="text-xs bg-purple-50 text-purple-700 px-2 py-1 rounded-lg font-medium">{parseYears(kit.allowed_years).map(i => yearName(years, i)).join(', ')}</span>
+  }
+  if (kit.min_year === 1 && kit.max_year === 4) return <span className="text-xs bg-blue-50 text-blue-700 px-2 py-1 rounded-lg font-medium">כל השנים</span>
+  return <span className="text-xs bg-slate-100 text-slate-600 px-2 py-1 rounded-lg font-medium">{yearName(years, kit.min_year)} – {yearName(years, kit.max_year)}</span>
 }
 
 function AvailabilityBadge({ avail }) {
@@ -126,6 +128,7 @@ function AvailabilityBadge({ avail }) {
 }
 
 function KitForm({ initial, onSubmit, onClose, loading, allEquipment }) {
+  const studyYears = useStudyYears()
   const [form, setForm] = useState({
     name: '', display_name_student: '', name_en: '', description: '', category: '',
     min_year: 1, max_year: 4, image_url: '', items: [], ...initial
@@ -188,21 +191,29 @@ function KitForm({ initial, onSubmit, onClose, loading, allEquipment }) {
               .map(c => <option key={c} value={c}>{c}</option>)}
           </select>
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">שנה מינימום</label>
-            <select value={form.min_year} onChange={e => set('min_year', parseInt(e.target.value))}
-              className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:ring-2 focus:ring-primary-500">
-              {[1,2,3,4].map(y => <option key={y} value={y}>שנה {YEAR_NAMES[y]}'</option>)}
-            </select>
+        <div className="col-span-2">
+          <label className="block text-sm font-semibold text-slate-700 mb-1">מי רשאי להזמין?</label>
+          <div className="flex gap-2 flex-wrap">
+            {studyYears.filter(y => y.active).map(y => {
+              const cur = form.allowed_years
+                ? parseYears(form.allowed_years)
+                : studyYears.filter(sy => sy.id >= (form.min_year || 1) && sy.id <= (form.max_year || 4)).map(sy => sy.id)
+              const on = cur.includes(y.id)
+              return (
+                <label key={y.id} className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border-2 cursor-pointer text-sm
+                  ${on ? 'border-primary-500 bg-primary-50 text-primary-700 font-bold' : 'border-slate-200 text-slate-500'}`}>
+                  <input type="checkbox" checked={on} className="w-4 h-4"
+                    onChange={e => {
+                      const n = new Set(cur)
+                      e.target.checked ? n.add(y.id) : n.delete(y.id)
+                      set('allowed_years', [...n].sort((a, b) => a - b).join(','))
+                    }} />
+                  {y.name}
+                </label>
+              )
+            })}
           </div>
-          <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">שנה מקסימום</label>
-            <select value={form.max_year} onChange={e => set('max_year', parseInt(e.target.value))}
-              className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:ring-2 focus:ring-primary-500">
-              {[1,2,3,4].map(y => <option key={y} value={y}>שנה {YEAR_NAMES[y]}'</option>)}
-            </select>
-          </div>
+          <p className="text-[11px] text-slate-400 mt-1">שנים ומסלולים מנוהלים בעמוד הגדרות.</p>
         </div>
         <div className="col-span-2">
           <label className="block text-sm font-semibold text-slate-700 mb-1">תיאור</label>
@@ -441,7 +452,7 @@ export default function KitsPage() {
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              <YearBadge min={kit.min_year} max={kit.max_year} />
+              <YearBadge kit={kit} />
               <AvailabilityBadge avail={availability[kit.id]} />
             </div>
 

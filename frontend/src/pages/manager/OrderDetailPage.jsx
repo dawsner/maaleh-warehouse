@@ -428,8 +428,11 @@ export default function OrderDetailPage() {
             הזמנה #{order.id}
             <span className={`text-xs font-bold px-2 py-1 rounded-lg ${statusMeta.color}`}>{statusMeta.label}</span>
             {order.is_overdue && <span className="text-[11px] bg-rose-100 text-rose-700 px-2 py-1 rounded font-bold">⚠️ באיחור {order.days_overdue} ימים</span>}
+            {order.status === 'closed' && order.close_result === 'gap' && <span className="text-xs bg-rose-600 text-white px-2 py-1 rounded-lg font-bold">סגור עם פער</span>}
+            {order.status === 'closed' && order.close_result === 'ok' && <span className="text-xs bg-emerald-600 text-white px-2 py-1 rounded-lg font-bold">סגור תקין</span>}
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">{order.student?.name}</p>
+          {order.terms_accepted_at && <p className="text-[11px] text-slate-500">✍️ חתם על התקנון: {fmtDateTime(order.terms_accepted_at)}</p>}
         </div>
 
         <div className="flex gap-2 flex-wrap">
@@ -452,6 +455,12 @@ export default function OrderDetailPage() {
           )}
           {order.status === 'checked_out' && (
             <button onClick={handleClose} className="bg-slate-700 hover:bg-slate-800 text-white text-sm font-bold px-4 py-2 rounded-xl">🔒 סגור הזמנה</button>
+          )}
+          {['closed', 'cancelled', 'rejected'].includes(order.status) && (
+            <button onClick={async () => {
+              if (!confirm('לפתוח מחדש את ההזמנה?')) return
+              try { await ordersAPI.reopen(id); load(true, true) } catch (e) { alert(e.response?.data?.detail || 'שגיאה') }
+            }} className="bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold px-4 py-2 rounded-xl">↩ פתח מחדש</button>
           )}
         </div>
       </div>

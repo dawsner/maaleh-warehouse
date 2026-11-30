@@ -12,6 +12,7 @@ import LoansPage from './pages/manager/LoansPage'
 import OrdersPage from './pages/manager/OrdersPage'
 import OrderDetailPage from './pages/manager/OrderDetailPage'
 import StudentsPage from './pages/manager/StudentsPage'
+import SettingsPage from './pages/manager/SettingsPage'
 import StudentDashboard from './pages/student/StudentDashboard'
 import BrowseKits from './pages/student/BrowseKits'
 import BrowseEquipment from './pages/student/BrowseEquipment'
@@ -67,6 +68,7 @@ function App() {
               <Route path="orders/:id" element={<OrderDetailPage />} />
               <Route path="loans" element={<LoansPage />} />
               <Route path="students" element={<StudentsPage />} />
+              <Route path="settings" element={<SettingsPage />} />
             </Route>
 
             {/* Student routes */}

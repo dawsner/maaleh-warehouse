@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { useStudyYears, yearName, parseYears } from '../../lib/years'
 import { useSearchParams } from 'react-router-dom'
 import { loansAPI, exportsAPI, downloadBlob } from '../../api'
 import Modal from '../../components/Modal'
@@ -13,10 +14,11 @@ const TABS = [
   { key: 'rejected,cancelled', label: 'נדחו/בוטלו', color: 'text-red-600' },
 ]
 
-const yearLabel = (y) => y ? `שנה ${['א', 'ב', 'ג', 'ד'][y - 1] || y}'` : '-'
+const yearLabel = (y) => yearName(null, y) || '—'
 const fmtDate = (d) => d ? format(new Date(d), 'dd/MM/yyyy') : '-'
 
 export default function LoansPage() {
+  const studyYears = useStudyYears()
   const [searchParams, setSearchParams] = useSearchParams()
   const initialTab = searchParams.get('tab') || 'pending'
   const [tab, setTab] = useState(initialTab)

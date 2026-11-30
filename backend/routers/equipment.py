@@ -13,21 +13,22 @@ router = APIRouter(prefix="/equipment", tags=["equipment"])
 
 # Allowed CSV columns (Hebrew and English aliases). Internal -> aliases.
 _CSV_FIELDS = {
-    "name":                 ["שם", "שם למחסן", "name", "Name"],
-    "display_name_student": ["שם לסטודנט", "display_name_student", "student_name"],
+    "name":                 ["שם", "שם למחסן", "שם פריט", "name", "Name"],
+    "display_name_student": ["שם לסטודנט", "שם תצוגה", "display_name_student", "student_name"],
     "category":             ["קטגוריה", "קטגוריה ראשית", "category", "Category"],
     "tags":                 ["קטגוריות נוספות", "תגיות", "tags", "Tags"],
-    "quantity":             ["כמות", "סה\"כ", "quantity", "Quantity"],
+    "quantity":             ["נספר", "כמות", "סה\"כ", "quantity", "Quantity"],
     "manufacturer":         ["יצרן", "manufacturer", "Manufacturer"],
     "model_name":           ["דגם", "model", "Model"],
-    "price":                ["מחיר", "price", "Price"],
+    "price":                ["מחיר", "מחיר קניה", "מחיר\n קניה", "price", "Price"],
     "location":             ["מיקום", "location", "Location"],
-    "tag_id":               ["מספר תג", "מק\"ט", "מקט", "barcode", "ברקוד", "tag_id", "tag", "Tag"],
+    "tag_id":               ["מספר תג", "מק\"ט", "מקט", "תוית זיהוי", "barcode", "ברקוד", "tag_id", "tag", "Tag"],
     "image_url":            ["תמונה", "image_url", "image", "Image"],
-    "insured":              ["מבוטח", "insured", "Insured"],
+    "insured":              ["מבוטח", "לבטח?", "insured", "Insured"],
     "is_key_product":       ["מוצר מפתח", "מפתח", "is_key_product", "key_product"],
     "allowed_years":        ["שנים מותרות", "שנים", "allowed_years"],
-    "notes":                ["הערות", "notes", "Notes"],
+    "notes":                ["הערות", "פרטים / הערות", "notes", "Notes"],
+    "kit_codes":            ["סימון ערכה", "ערכה", "ערכות", "kit", "kits"],
 }
 
 # הקטגוריה חופשית — כל ערך מותר (המערכת תומכת בקטגוריות מותאמות)
@@ -59,13 +60,11 @@ def _validate_row(idx: int, row: dict) -> tuple[dict | None, str | None]:
     קטגוריה חופשית (אין רשימה קבועה). ניתן להוסיף שדות חדשים דרך _CSV_FIELDS."""
     if not row.get("name"):
         return None, f"שורה {idx}: חסר שם"
-    if not row.get("category"):
-        return None, f"שורה {idx}: חסרה קטגוריה ({row.get('name')})"
 
     parsed = {
         "name": row["name"],
         "display_name_student": row.get("display_name_student"),
-        "category": row["category"],
+        "category": row.get("category"),
         "tags": row.get("tags"),
         "quantity": 1,
         "insured": False,
@@ -81,9 +80,9 @@ def _validate_row(idx: int, row: dict) -> tuple[dict | None, str | None]:
     }
     if "quantity" in row:
         try:
-            parsed["quantity"] = int(row["quantity"])
-            if parsed["quantity"] < 1:
-                return None, f"שורה {idx}: כמות חייבת להיות >= 1 ({row['name']})"
+            parsed["quantity"] = int(float(str(row["quantity"]).replace(",", "")))
+            if parsed["quantity"] < 0:
+                return None, f"שורה {idx}: כמות לא יכולה להיות שלילית ({row['name']})"
         except ValueError:
             return None, f"שורה {idx}: כמות לא תקינה '{row['quantity']}' ({row['name']})"
     if "price" in row:
@@ -128,69 +127,109 @@ async def import_equipment(
         raise HTTPException(status_code=400, detail="לא ניתן לפענח קידוד הקובץ. שמור כ-UTF-8.")
 
     reader = csv.DictReader(io.StringIO(text))
-    valid_rows = []
     errors = []
-    duplicate_tags = []
-
-    # Build set of existing tag_ids to detect duplicates
-    existing_tags = {t[0] for t in db.query(models.Equipment.tag_id).filter(models.Equipment.tag_id != None).all() if t[0]}
-    seen_tags_in_file = set()
-
-    for idx, raw_row in enumerate(reader, start=2):  # start=2 to account for header row
+    # איחוד שורות לפי שם (בטבלאות ספירה יש שורה לכל יחידה) — כמויות מצטברות, ערכות מתאחדות
+    merged = {}
+    for idx, raw_row in enumerate(reader, start=2):
         normalized = _normalize_row(raw_row)
         if not any(normalized.values()):
-            continue  # skip blank rows
+            continue
         parsed, err = _validate_row(idx, normalized)
         if err:
             errors.append(err)
             continue
+        parsed["name"] = " ".join(parsed["name"].split())
+        provided = set(normalized.keys())
+        codes = [c.strip().strip("()").strip() for c in (normalized.get("kit_codes") or "").replace("\n", ",").split(",")]
+        codes = [c for c in codes if c and c != "אין"]
+        m = merged.get(parsed["name"])
+        if m is None:
+            merged[parsed["name"]] = {"row": parsed, "provided": provided, "codes": codes, "line": idx,
+                                      "tags": [parsed["tag_id"]] if parsed.get("tag_id") else []}
+        else:
+            m["row"]["quantity"] = (m["row"].get("quantity") or 0) + (parsed.get("quantity") or 0)
+            m["provided"] |= provided
+            m["codes"] += [c for c in codes if c not in m["codes"]]
+            if parsed.get("tag_id") and parsed["tag_id"] not in m["tags"]:
+                m["tags"].append(parsed["tag_id"])
+            for f in ("category", "manufacturer", "model_name", "location", "display_name_student", "notes"):
+                if not m["row"].get(f) and parsed.get(f):
+                    m["row"][f] = parsed[f]
 
-        # tag duplicates
-        if parsed.get("tag_id"):
-            if parsed["tag_id"] in existing_tags:
-                duplicate_tags.append(f"שורה {idx}: תג '{parsed['tag_id']}' כבר קיים במערכת ({parsed['name']})")
+    by_name = {e.name: e for e in db.query(models.Equipment).all()}
+    by_tag = {e.tag_id: e for e in by_name.values() if e.tag_id}
+    to_create, to_update = [], []
+    for name, m in merged.items():
+        row = m["row"]
+        if m["tags"]:
+            row["tag_id"] = ", ".join(m["tags"])[:200]
+        existing = by_name.get(name) or (by_tag.get(m["tags"][0]) if len(m["tags"]) == 1 else None)
+        if existing is None:
+            if not row.get("category"):
+                errors.append(f"שורה {m['line']}: חסרה קטגוריה לפריט חדש ({name})")
                 continue
-            if parsed["tag_id"] in seen_tags_in_file:
-                duplicate_tags.append(f"שורה {idx}: תג '{parsed['tag_id']}' מופיע פעמיים בקובץ ({parsed['name']})")
-                continue
-            seen_tags_in_file.add(parsed["tag_id"])
-
-        valid_rows.append(parsed)
+            if "quantity" not in m["provided"]:
+                row["quantity"] = 1
+            to_create.append(m)
+        else:
+            m["existing"] = existing
+            to_update.append(m)
 
     if dry_run:
         return {
             "preview": True,
-            "valid_count": len(valid_rows),
-            "error_count": len(errors) + len(duplicate_tags),
-            "rows": valid_rows[:50],
+            "valid_count": len(to_create) + len(to_update),
+            "new_count": len(to_create),
+            "update_count": len(to_update),
+            "kit_links": sum(len(m["codes"]) for m in to_create + to_update),
+            "error_count": len(errors),
+            "rows": [dict(m["row"], _action=("עדכון" if m in to_update else "חדש")) for m in (to_create + to_update)][:50],
             "errors": errors,
-            "duplicates": duplicate_tags,
+            "duplicates": [],
         }
 
-    # Save
-    if errors or duplicate_tags:
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "message": "יש שגיאות בקובץ — תקן והעלה שוב",
-                "errors": errors,
-                "duplicates": duplicate_tags,
-            }
-        )
+    if errors:
+        raise HTTPException(status_code=400, detail={"message": "יש שגיאות בקובץ — תקן והעלה שוב", "errors": errors, "duplicates": []})
 
-    for row in valid_rows:
-        db.add(models.Equipment(**row))
+    UPDATABLE = ("display_name_student", "category", "tags", "quantity", "manufacturer", "model_name", "price",
+                 "location", "tag_id", "image_url", "insured", "is_key_product", "allowed_years", "notes")
+    for m in to_create:
+        row = {k: v for k, v in m["row"].items() if k != "kit_codes"}
+        e = models.Equipment(**row)
+        db.add(e)
+        db.flush()
+        m["existing"] = e
+    for m in to_update:
+        e = m["existing"]
+        for f in UPDATABLE:
+            if f in m["provided"] and m["row"].get(f) is not None:
+                setattr(e, f, m["row"][f])
+
+    # שיוך לערכות לפי "סימון ערכה" — ערכה קיימת (שם שנגמר ב-"(קוד)") או חדשה
+    kits_by_code = {}
+    for k in db.query(models.Kit).all():
+        if k.name.endswith(")") and " (" in k.name:
+            kits_by_code.setdefault(k.name.rsplit(" (", 1)[1][:-1].strip("()").strip(), k)
+    kits_created = links = 0
+    for m in to_create + to_update:
+        e = m["existing"]
+        for code in m["codes"]:
+            kit = kits_by_code.get(code)
+            if kit is None:
+                kit = models.Kit(name=f"{e.name} ({code})", category=e.category or "שונות",
+                                 description=f"ערכה {code}", min_year=1, max_year=4, active=True)
+                db.add(kit); db.flush()
+                kits_by_code[code] = kit; kits_created += 1
+            exists = db.query(models.KitItem).filter(models.KitItem.kit_id == kit.id, models.KitItem.equipment_id == e.id).first()
+            if not exists:
+                db.add(models.KitItem(kit_id=kit.id, equipment_id=e.id, quantity_needed=1)); links += 1
 
     log_activity(
-        db,
-        user_id=current_user.id,
-        action="equipment.bulk_import",
-        entity_type="equipment",
-        description=f"{current_user.name} ייבא {len(valid_rows)} פריטי ציוד מקובץ CSV",
+        db, user_id=current_user.id, action="equipment.bulk_import", entity_type="equipment",
+        description=f"{current_user.name} ייבא CSV: {len(to_create)} חדשים, {len(to_update)} עודכנו, {links} שיוכים לערכות",
     )
     db.commit()
-
-    return {"imported": len(valid_rows), "errors": []}
+    return {"imported": len(to_create), "updated": len(to_update), "kit_links": links, "kits_created": kits_created, "errors": []}
 
 
 @router.get("/import/template.csv")

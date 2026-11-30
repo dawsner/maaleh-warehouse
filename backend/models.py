@@ -66,6 +66,7 @@ class Kit(Base):
     name_en = Column(String, nullable=True)
     description = Column(Text, nullable=True)
     category = Column(String, nullable=False)
+    allowed_years = Column(String, nullable=True)  # רשימת מזהי שנים/מסלולים "1,3,7"; ריק = לפי min/max
     min_year = Column(Integer, default=1)
     max_year = Column(Integer, default=4)
     image_url = Column(String, nullable=True)
@@ -162,6 +163,8 @@ class Order(Base):
     loan_date = Column(DateTime, nullable=True)   # תאריך התחלת השאלה (מ-)
     due_date = Column(DateTime, nullable=True)    # תאריך החזרה (עד-)
     closed_at = Column(DateTime, nullable=True)   # מתי נסגרה ההזמנה (סופית)
+    close_result = Column(String, nullable=True)  # 'ok' = סגור תקין, 'gap' = סגור עם פער
+    terms_accepted_at = Column(DateTime, nullable=True)  # מתי הסטודנט חתם ואישר את תקנון המחסן
     # שדות הפקה — שם, אנשי צוות (JSON)
     production_name = Column(String, nullable=True)
     crew = Column(Text, nullable=True)            # JSON array: [{"name": "...", "role": "..."}]
@@ -205,3 +208,21 @@ class OrderItem(Base):
     kit = relationship("Kit", foreign_keys=[kit_id])
     equipment = relationship("Equipment", foreign_keys=[equipment_id])
     added_by_user = relationship("User", foreign_keys=[added_by])
+
+
+class StudyYear(Base):
+    """שנת לימוד / מסלול (שנה א', שלוחה חרדית, תסריטאות, בוגרים...). המזהה נשמר ב-users.year."""
+    __tablename__ = "study_years"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+    sort_order = Column(Integer, default=0)
+    active = Column(Boolean, default=True)
+
+
+class Setting(Base):
+    """הגדרות מערכת פשוטות (key/value) — למשל קישור לתקנון המחסן."""
+    __tablename__ = "settings"
+
+    key = Column(String, primary_key=True)
+    value = Column(Text, nullable=True)

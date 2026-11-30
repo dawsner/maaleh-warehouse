@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import text, inspect
 from database import engine, Base
 import models
-from routers import auth, equipment, kits, loans, orders, users, activity, notifications, reports, exports
+from routers import auth, equipment, kits, loans, orders, users, activity, notifications, reports, exports, settings
 
 # Create all tables
 Base.metadata.create_all(bind=engine)
@@ -44,10 +44,13 @@ def _run_migrations():
 
     if 'kits' in inspector.get_table_names():
         cols = {c['name'] for c in inspector.get_columns('kits')}
-        if 'display_name_student' not in cols:
-            with engine.begin() as conn:
+        with engine.begin() as conn:
+            if 'display_name_student' not in cols:
                 conn.execute(text("ALTER TABLE kits ADD COLUMN display_name_student VARCHAR"))
                 print("[migration] Added kits.display_name_student")
+            if 'allowed_years' not in cols:
+                conn.execute(text("ALTER TABLE kits ADD COLUMN allowed_years VARCHAR"))
+                print("[migration] Added kits.allowed_years")
 
     if 'users' in inspector.get_table_names():
         cols = {c['name'] for c in inspector.get_columns('users')}
@@ -97,6 +100,12 @@ def _run_migrations():
             if 'crew' not in cols:
                 conn.execute(text("ALTER TABLE orders ADD COLUMN crew TEXT"))
                 print("[migration] Added orders.crew")
+            if 'close_result' not in cols:
+                conn.execute(text("ALTER TABLE orders ADD COLUMN close_result VARCHAR"))
+                print("[migration] Added orders.close_result")
+            if 'terms_accepted_at' not in cols:
+                conn.execute(text("ALTER TABLE orders ADD COLUMN terms_accepted_at DATETIME"))
+                print("[migration] Added orders.terms_accepted_at")
         # נירמול סטטוסים — 'active' הישן הופך ל-'checked_out' החדש
         with engine.begin() as conn:
             result = conn.execute(text("UPDATE orders SET status='checked_out' WHERE status='active'"))
@@ -176,6 +185,29 @@ try:
 except Exception as _e:
     # Migrations are best-effort; never block app startup
     print(f"[migration] warning: {_e}")
+
+
+def _seed_study_years():
+    """שנים א'-ד' כברירת מחדל (מזהים 1-4 תואמים ל-users.year הקיים)."""
+    from database import SessionLocal
+    db = SessionLocal()
+    try:
+        if db.query(models.StudyYear).count() == 0:
+            names = {1: "שנה א'", 2: "שנה ב'", 3: "שנה ג'", 4: "שנה ד'", 5: "שנה ה'"}
+            used = {y for (y,) in db.query(models.User.year).filter(models.User.year != None).distinct()}
+            ids = sorted({1, 2, 3, 4} | {y for y in used if y in names})
+            for i in ids:
+                db.add(models.StudyYear(id=i, name=names[i], sort_order=i, active=True))
+            db.commit()
+            print("[seed] study years:", ids)
+    finally:
+        db.close()
+
+
+try:
+    _seed_study_years()
+except Exception as _e:
+    print(f"[seed] study years warning: {_e}")
 
 
 def _migrate_loans_to_orders():
@@ -326,6 +358,7 @@ app.include_router(activity.router)
 app.include_router(notifications.router)
 app.include_router(reports.router)
 app.include_router(exports.router)
+app.include_router(settings.router)
 
 
 @app.get("/health")

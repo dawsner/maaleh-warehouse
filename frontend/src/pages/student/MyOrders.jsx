@@ -31,6 +31,8 @@ function OrderCard({ order }) {
           <div className="flex items-center gap-2">
             <h3 className="font-bold text-slate-800">הזמנה #{order.id}</h3>
             <StatusPill status={order.status} />
+            {order.status === 'closed' && order.close_result === 'gap' && <span className="text-[10px] bg-rose-600 text-white px-2 py-0.5 rounded font-bold">סגור עם פער</span>}
+            {order.status === 'closed' && order.close_result === 'ok' && <span className="text-[10px] bg-emerald-600 text-white px-2 py-0.5 rounded font-bold">סגור תקין</span>}
             {isOverdue && (
               <span className="text-[10px] bg-rose-100 text-rose-700 px-2 py-0.5 rounded font-bold">
                 ⚠️ באיחור {order.days_overdue} ימים

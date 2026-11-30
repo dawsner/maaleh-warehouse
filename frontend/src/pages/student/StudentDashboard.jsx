@@ -1,13 +1,14 @@
 import React, { useState, useEffect } from 'react'
+import { useStudyYears, yearName, parseYears } from '../../lib/years'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../../contexts/AuthContext'
 import { ordersAPI } from '../../api'
 import { format } from 'date-fns'
 
-const YEAR_NAMES = { 1: "א'", 2: "ב'", 3: "ג'", 4: "ד'" }
 const fmtDate = (d) => d ? format(new Date(d), 'dd/MM/yyyy') : '-'
 
 export default function StudentDashboard() {
+  const studyYears = useStudyYears()
   const { user } = useAuth()
   const navigate = useNavigate()
   const [orders, setOrders] = useState([])
@@ -59,7 +60,7 @@ export default function StudentDashboard() {
             <p className="text-primary-200 text-sm font-medium mb-1">ברוך הבא,</p>
             <h1 className="text-2xl font-extrabold">{user?.name}</h1>
             <p className="text-primary-200 text-sm mt-1">
-              שנה {YEAR_NAMES[user?.year]} | ת"ז: {user?.student_id || '-'}
+              {yearName(studyYears, user?.year)} | ת"ז: {user?.student_id || '-'}
             </p>
           </div>
           <div className="w-16 h-16 bg-white/20 rounded-2xl flex items-center justify-center text-3xl font-bold">

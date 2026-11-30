@@ -149,7 +149,8 @@ export const ordersAPI = {
   // draft → submit → pending → mark_ready → ready → check_out → checked_out → mark_returned → returned → close
   submit: (id) => api.put(`/orders/${id}/submit`),
   markReady: (id) => api.put(`/orders/${id}/mark_ready`),
-  checkOut: (id) => api.put(`/orders/${id}/check_out`),
+  checkOut: (id, acceptTerms) => api.put(`/orders/${id}/check_out`, { accept_terms: !!acceptTerms }),
+  reopen: (id) => api.put(`/orders/${id}/reopen`),
   markReturned: (id) => api.put(`/orders/${id}/mark_returned`),
   approve: (id, data, force = false) => api.put(`/orders/${id}/approve${force ? '?force=true' : ''}`, data),
   reject: (id, data) => api.put(`/orders/${id}/reject`, data),
@@ -205,6 +206,17 @@ export const USER_ROLE_META = {
   admin:    { label: 'מנהל',     color: 'bg-purple-100 text-purple-700' },
   student:  { label: 'סטודנט',   color: 'bg-slate-100 text-slate-700' },
   lecturer: { label: 'מרצה',     color: 'bg-amber-100 text-amber-700' },
+}
+
+export const settingsAPI = {
+  get: () => api.get('/settings'),
+  update: (data) => api.put('/settings', data),
+}
+
+export const studyYearsAPI = {
+  getAll: () => api.get('/study-years'),
+  create: (data) => api.post('/study-years', data),
+  update: (id, data) => api.put(`/study-years/${id}`, data),
 }
 
 export default api

@@ -1,24 +1,25 @@
 import React, { useState, useEffect } from 'react'
+import { useStudyYears, yearName, parseYears } from '../../lib/years'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../../contexts/AuthContext'
 import { useCart } from '../../contexts/CartContext'
 import { kitsAPI } from '../../api'
 
-const YEAR_NAMES = { 1: "א'", 2: "ב'", 3: "ג'", 4: "ד'" }
-
-function YearBadge({ min, max }) {
-  const label = min === max
-    ? `שנה ${YEAR_NAMES[min]}' בלבד`
-    : min === 1 && max === 4
+function YearBadge({ kit }) {
+  const years = useStudyYears()
+  const ids = kit.allowed_years ? parseYears(kit.allowed_years) : null
+  const label = ids
+    ? ids.map(i => yearName(years, i)).join(', ')
+    : kit.min_year === 1 && kit.max_year === 4
       ? 'כל השנים'
-      : `שנה ${YEAR_NAMES[min]}'-${YEAR_NAMES[max]}'`
+      : kit.min_year === kit.max_year ? `${yearName(years, kit.min_year)} בלבד` : `${yearName(years, kit.min_year)} – ${yearName(years, kit.max_year)}`
   return (
     <span className="text-xs bg-slate-100 text-slate-600 px-2 py-1 rounded-lg font-medium">{label}</span>
   )
 }
 
 function KitCard({ kit, userYear, onAdd, avail, inCart }) {
-  const eligible = userYear >= kit.min_year && userYear <= kit.max_year
+  const eligible = kit.allowed_years ? parseYears(kit.allowed_years).includes(userYear) : (userYear >= kit.min_year && userYear <= kit.max_year)
   const canRequest = eligible && avail?.is_available
 
   const catColor = {
@@ -62,7 +63,7 @@ function KitCard({ kit, userYear, onAdd, avail, inCart }) {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <YearBadge min={kit.min_year} max={kit.max_year} />
+          <YearBadge kit={kit} />
           {!eligible && (
             <span className="text-xs text-amber-700 bg-amber-50 px-2 py-1 rounded-lg font-medium">
               לא זמין לשנתך
@@ -108,6 +109,7 @@ function KitCard({ kit, userYear, onAdd, avail, inCart }) {
 }
 
 export default function BrowseKits() {
+  const studyYears = useStudyYears()
   const { user } = useAuth()
   const cart = useCart()
   const [kits, setKits] = useState([])
@@ -143,7 +145,7 @@ export default function BrowseKits() {
         <div>
           <h1 className="text-2xl font-extrabold text-slate-800">ערכות זמינות</h1>
           <p className="text-slate-500 text-sm mt-1">
-            ערכות המתאימות לשנה {YEAR_NAMES[user?.year]}' שלך
+            ערכות המתאימות ל{yearName(studyYears, user?.year)}
           </p>
         </div>
         {cart.count > 0 && (

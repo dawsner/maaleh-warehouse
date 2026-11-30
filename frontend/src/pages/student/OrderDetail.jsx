@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
-import { ordersAPI, kitsAPI, equipmentAPI, ORDER_STATUS_META, CREW_ROLES } from '../../api'
+import { ordersAPI, kitsAPI, equipmentAPI, settingsAPI, ORDER_STATUS_META, CREW_ROLES } from '../../api'
 import { format } from 'date-fns'
 import OrderItems from '../../components/OrderItems'
 
@@ -130,6 +130,9 @@ export default function OrderDetail() {
   const [allKits, setAllKits] = useState([])
   const [allEquipment, setAllEquipment] = useState([])
   const [availability, setAvailability] = useState({ equipment: {}, kits: {} })
+  const [termsOk, setTermsOk] = useState(false)
+  const [termsUrl, setTermsUrl] = useState('')
+  useEffect(() => { settingsAPI.get().then(r => setTermsUrl(r.data.terms_url || '')).catch(() => {}) }, [])
 
   // שדות הזמנה (לשמירה)
   const [draft, setDraft] = useState({
@@ -368,18 +371,29 @@ export default function OrderDetail() {
       {order.status === 'ready' && (
         <div className="bg-blue-50 border-2 border-blue-300 rounded-xl px-4 py-3 text-sm text-blue-900 flex items-center justify-between gap-3 flex-wrap">
           <div>
-            <strong>🎒 הציוד מוכן לאיסוף!</strong> כשתגיע למחסן לקחת — לחץ "אני לוקח" כדי לחתום.
+            <strong>🎒 הציוד מוכן לאיסוף!</strong> כשתגיע למחסן לקחת — סמן את התקנון ולחץ "אני חותם".
           </div>
-          <button
-            onClick={async () => {
-              if (!confirm('אישור: אני מאשר שלקחתי את הציוד מהמחסן')) return
-              try { await ordersAPI.checkOut(id); load(true, true) }
-              catch (e) { alert(e.response?.data?.detail || 'שגיאה') }
-            }}
-            className="bg-green-600 hover:bg-green-700 text-white font-bold px-4 py-2 rounded-xl text-sm shadow-sm"
-          >
-            ✍️ אני לוקח
-          </button>
+          <div className="flex items-center gap-3 flex-wrap">
+            <label className="flex items-center gap-2 cursor-pointer bg-white border border-blue-200 rounded-lg px-3 py-2">
+              <input type="checkbox" checked={termsOk} onChange={e => setTermsOk(e.target.checked)} className="w-4 h-4" />
+              <span>
+                קראתי ואני מסכים ל{termsUrl
+                  ? <a href={termsUrl} target="_blank" rel="noreferrer" className="underline font-bold text-blue-700">תקנון המחסן ↗</a>
+                  : <span className="font-bold">תקנון המחסן</span>}
+              </span>
+            </label>
+            <button
+              disabled={!termsOk}
+              onClick={async () => {
+                if (!confirm('אישור: אני מאשר שקיבלתי את הציוד מהמחסן')) return
+                try { await ordersAPI.checkOut(id, true); load(true, true) }
+                catch (e) { alert(e.response?.data?.detail || 'שגיאה') }
+              }}
+              className="bg-green-600 hover:bg-green-700 text-white font-bold px-4 py-2 rounded-xl text-sm shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              ✍️ אני חותם
+            </button>
+          </div>
         </div>
       )}
       {order.status === 'checked_out' && (
@@ -392,10 +406,25 @@ export default function OrderDetail() {
           <strong>🔄 ההזמנה חזרה למחסן.</strong> ממתינים לסגירה סופית.
         </div>
       )}
-      {!editable && (
-        <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-600">
-          הזמנה זו נסגרה / בוטלה — לא ניתן לערוך.
+      {order.status === 'closed' && order.close_result && (
+        <div className={`rounded-xl px-4 py-3 text-sm font-bold border ${order.close_result === 'gap' ? 'bg-rose-50 border-rose-300 text-rose-800' : 'bg-emerald-50 border-emerald-300 text-emerald-800'}`}>
+          {order.close_result === 'gap' ? '🔴 ההזמנה נסגרה עם פער — לא כל הציוד חזר' : '🟢 ההזמנה נסגרה תקין'}
         </div>
+      )}
+      {!editable && (
+        <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-600 flex items-center justify-between gap-3 flex-wrap">
+          <span>הזמנה זו נסגרה / בוטלה — לא ניתן לערוך.</span>
+          {order.status === 'cancelled' && (
+            <button onClick={async () => {
+              try { await ordersAPI.reopen(id); load(true, true) } catch (e) { alert(e.response?.data?.detail || 'שגיאה') }
+            }} className="bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold px-3 py-1.5 rounded-lg text-xs">
+              ↩ החזר את ההזמנה לטיוטה
+            </button>
+          )}
+        </div>
+      )}
+      {order.terms_accepted_at && (
+        <p className="text-xs text-slate-500">✍️ חתמת ואישרת את תקנון המחסן ב-{fmtDateTime(order.terms_accepted_at)}</p>
       )}
 
       {/* פרטי הפקה */}

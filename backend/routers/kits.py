@@ -10,6 +10,14 @@ import schemas
 router = APIRouter(prefix="/kits", tags=["kits"])
 
 
+def kit_allows_year(kit: models.Kit, year: int) -> bool:
+    """אם הוגדרה רשימת שנים/מסלולים — לפיה; אחרת לפי הטווח min/max הישן."""
+    if kit.allowed_years:
+        ids = {int(x) for x in str(kit.allowed_years).split(",") if x.strip().isdigit()}
+        return year in ids
+    return (kit.min_year or 1) <= year <= (kit.max_year or 4)
+
+
 def _loan_blocks_at(loan: models.LoanRequest, at: datetime) -> bool:
     """האם הלוואה תופסת מלאי בנקודה מסוימת בזמן?"""
     if loan.status != "active":
@@ -111,20 +119,12 @@ def get_kits(
     query = db.query(models.Kit).filter(models.Kit.active == True)
 
     # Students can only see kits within their year range
-    if current_user.role == "student" and current_user.year:
-        query = query.filter(
-            models.Kit.min_year <= current_user.year,
-            models.Kit.max_year >= current_user.year
-        )
-    elif year:
-        query = query.filter(
-            models.Kit.min_year <= year,
-            models.Kit.max_year >= year
-        )
-
     kits = query.options(
         joinedload(models.Kit.items).joinedload(models.KitItem.equipment)
     ).order_by(models.Kit.category, models.Kit.name).all()
+    y = current_user.year if (current_user.role == "student" and current_user.year) else year
+    if y:
+        kits = [kt for kt in kits if kit_allows_year(kt, y)]
     return kits
 
 
