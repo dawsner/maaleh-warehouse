@@ -21,14 +21,17 @@ echo "=== 3. סנכרון מלאי (לא מוחק כלום) ==="
 bash deploy/sync_inventory_2026.sh || { echo "!!! הסנכרון נכשל — המסד לא השתנה"; }
 
 echo "=== 4. הפעלה מחדש ==="
-pkill -f "[u]vicorn main" ; sleep 2
+pkill -f "[u]vicorn main"
+# מחכים שהתהליך הישן באמת ייסגר (סגירה מסודרת יכולה לקחת כמה שניות)
+for i in $(seq 1 15); do pgrep -f "[u]vicorn main" >/dev/null || break; sleep 1; done
+pgrep -f "[u]vicorn main" >/dev/null && pkill -9 -f "[u]vicorn main" && sleep 1
 if [ -x ~/private_html/watchdog.sh ]; then
   ~/private_html/watchdog.sh
 else
   (cd backend && PYTHONPATH=$HOME/private_html/pylibs nohup python3 -m uvicorn main:app --host 0.0.0.0 --port 8000 >> ~/private_html/uvicorn.log 2>&1 < /dev/null &)
 fi
 OK=""
-for i in $(seq 1 20); do
+for i in $(seq 1 30); do
   if curl -s localhost:8000/health | grep -q ok; then OK=1; break; fi
   sleep 1
 done
