@@ -139,10 +139,12 @@ def _availability_snapshot(
         for k in (kit_ids or []):
             want_eq |= {e for e, _ in parts_all.get(k, [])}
 
-    eq_q = db.query(models.Equipment.id, models.Equipment.quantity, models.Equipment.active)
+    eq_q = db.query(models.Equipment.id, models.Equipment.quantity, models.Equipment.active, models.Equipment.is_key_product)
     if want_eq is not None:
         eq_q = eq_q.filter(models.Equipment.id.in_(list(want_eq) or [-1]))
-    eq_info = {i: (q or 0, a) for i, q, a in eq_q.all()}
+    eq_rows = eq_q.all()
+    eq_info = {i: (q or 0, a) for i, q, a, _k in eq_rows}
+    eq_key = {i for i, _q, _a, k in eq_rows if k}
 
     acc = {}  # eid -> [direct, kit_block, reserved, checked_out]
     booked_kits = set()
@@ -201,12 +203,21 @@ def _availability_snapshot(
     if kit_ids is not None:
         kit_q = kit_q.filter(models.Kit.id.in_(list(kit_ids) or [-1]))
     kits_out = {}
+    # מגבלת מלאי רק על מוצרי מפתח: ערכה נחסמת רק אם יש בה מוצר מפתח שאינו פנוי.
+    # ערכה בלי מוצרי מפתח — אין בדיקת מלאי בכלל.
     for kid, active in kit_q.all():
-        if not active or kid not in has_items or kid in booked_kits:
+        if not active or kid not in has_items:
+            kits_out[kid] = 0
+            continue
+        key_parts = [(peid, need) for peid, need in parts_all.get(kid, []) if peid in eq_key]
+        if not key_parts:
+            kits_out[kid] = 1
+            continue
+        if kid in booked_kits:
             kits_out[kid] = 0
             continue
         av = 1
-        for peid, need in parts_all.get(kid, []):
+        for peid, need in key_parts:
             p = eq_out.get(peid)
             if p is None or not eq_info.get(peid, (0, False))[1]:
                 av = 0
@@ -533,7 +544,7 @@ def submit_order(
         for it in o.items:
             if it.from_kit_id or not it.equipment or it.returned_at:
                 continue
-            if it.equipment.is_key_product or _kit_reserved_units(it.equipment_id, db) > 0:
+            if it.equipment.is_key_product:
                 av = _equipment_available_in_range(it.equipment_id, it.quantity or 1, db,
                                                    start=o.loan_date, end=o.due_date, exclude_order_id=o.id)
                 if av < (it.quantity or 1):
@@ -749,12 +760,11 @@ def add_item(
     issued_n = max(1, int(item.quantity_issued or item.quantity or 1)) if as_issued else None
     qty = 0 if as_issued else max(1, int(item.quantity or 1))
 
-    # --- אכיפת מלאי לפריט בודד ---
-    # חל על מוצר מפתח, וגם על כל פריט ששייך לערכה: יחידות של ערכה לא יוצאות לבד,
-    # רק העודף (total - יחידות בערכות) זמין להזמנה ישירה.
+    # --- אכיפת מלאי לפריט בודד: רק מוצרי מפתח מוגבלים ---
+    # (מוצר מפתח ששייך לערכה — היחידות של הערכה לא יוצאות לבד, רק העודף)
     if eq and o.loan_date and o.due_date:
         in_kits = _kit_reserved_units(eq.id, db)
-        if eq.is_key_product or in_kits > 0:
+        if eq.is_key_product:
             existing = next((it for it in o.items if it.equipment_id == eq.id
                              and not it.from_kit_id and it.returned_at is None), None)
             available = _equipment_available_in_range(
@@ -918,7 +928,7 @@ def update_item(
                                 detail=f"'{_item_label(it)}' הגיע מערכה — לא ניתן להגדיל כמות. הזמן את הפריט בנפרד.")
         # פריט בודד: מוצר מפתח או פריט ששייך לערכה — לא לחרוג מהזמין לבד
         if (not it.from_kit_id and it.equipment and new_qty > old_qty and o.loan_date and o.due_date
-                and (it.equipment.is_key_product or _kit_reserved_units(it.equipment_id, db) > 0)):
+                and it.equipment.is_key_product):
             available = _equipment_available_in_range(
                 it.equipment_id, new_qty, db,
                 start=o.loan_date, end=o.due_date,
@@ -1100,7 +1110,7 @@ def swap_item(
     if new_eq.id == it.equipment_id:
         return _enrich(_orders_query(db).filter(models.Order.id == order_id).first())
     need = max(it.quantity or 0, it.quantity_issued or 0) or 1
-    limited = new_eq.is_key_product or _kit_reserved_units(new_eq.id, db) > 0
+    limited = bool(new_eq.is_key_product)
     if limited and o.loan_date and o.due_date and not it.from_kit_id:
         av = _equipment_available_in_range(new_eq.id, need, db, start=o.loan_date, end=o.due_date, exclude_order_id=o.id)
         av -= sum((x.quantity or 0) for x in o.items if x.equipment_id == new_eq.id and not x.from_kit_id)
@@ -1192,6 +1202,8 @@ def approve_order(
             if it.returned_at or it.from_kit_id:
                 continue
             if it.equipment_id:
+                if not (it.equipment and it.equipment.is_key_product):
+                    continue  # רק מוצרי מפתח מוגבלים במלאי
                 avail = _equipment_available_in_range(
                     it.equipment_id, it.quantity or 1, db,
                     start=payload.loan_date, end=payload.due_date,

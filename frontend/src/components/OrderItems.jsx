@@ -138,7 +138,8 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
   const kitAv = (kid) => hasDates ? (availability.kits?.[kid]?.available ?? 0) : 1
   const eqInv = (eid) => hasDates ? (availability.equipment?.[eid] || {}) : {}
   const eqAv = (e) => eqInv(e.id).available ?? e.quantity ?? 0
-  const eqLimited = (e) => !!e.is_key_product || (eqInv(e.id).in_kits ?? 0) > 0
+  // רק מוצר מפתח מוגבל במלאי. כל השאר — אין בדיקת מלאי.
+  const eqLimited = (e) => !!e.is_key_product
   const ownQty = (eid) => (directByEq[eid] || []).reduce((s, x) => s + (x.quantity || 0), 0)
   // כמה עוד אפשר להוסיף מפריט (בהזמנה שנשלחה — הזמינות כבר כוללת את מה שבהזמנה)
   const eqFree = (e) => Math.max(0, eqAv(e) - (isDraft ? ownQty(e.id) : 0))
@@ -319,9 +320,11 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
       })
       Object.entries(eg).forEach(([name, g]) => rows.push({ type: 'eqgroup', key: 'eg' + name, name, category: g.category, lines: g.lines, members: eqGroups[name] || [] }))
     }
+    // בלשונית "בהזמנה" — הכל ביחד, לפי סדר ההוספה (בלי חלוקה לקטגוריות)
+    const firstId = (r) => Math.min(...(r.lines || [r.line]).filter(Boolean).map(l => l.id))
     return rows
-      .filter(r => (!categoryFilter || r.category === categoryFilter) && matchAll(ws, [r.name, r.category]))
-      .sort((a, b) => heCmp(a.category, b.category) || heCmp(a.name, b.name))
+      .filter(r => matchAll(ws, [r.name, r.category]))
+      .sort((a, b) => firstId(a) - firstId(b))
   }, [isAdmin, kitLines, directLines, kitById, eqById, kitGroups, eqGroups, search, categoryFilter])
 
   // ---------- רכיבי תצוגה ----------
@@ -358,7 +361,7 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
         <td className={`${td} ${indent ? 'pr-10' : ''}`}>
           {indent && <span className="text-slate-300 ml-1">└</span>}
           {gap && <span className="text-rose-600 font-extrabold ml-1">⚠</span>}
-          <span className={indent ? 'text-slate-700' : 'font-bold text-slate-800'}>{!indent && '📦 '}{label}</span>
+          <span className={indent ? 'text-slate-700' : 'font-bold text-slate-800'}>{!indent && '🎒 '}{label}</span>
           {isAdmin && swapOptions && swapOptions.length > 0 && (
             <select className="mr-2 text-[11px] border border-slate-200 rounded px-1 py-0.5 bg-white" value=""
               onChange={e => e.target.value && swapItem(l.id, +e.target.value)} disabled={!editable || busy}>
@@ -410,8 +413,8 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
 
   // ---------- רינדור ----------
   const TABS = [
-    { key: 'catalog', label: '🎒📦 רשימת ציוד להזמנה' },
-    { key: 'order', label: `📋 בהזמנה${order.items.length ? ` (${orderRowsCount(order)})` : ''}` },
+    { key: 'catalog', label: '📋 רשימת ציוד להזמנה' },
+    { key: 'order', label: `🛒 בהזמנה${order.items.length ? ` (${orderRowsCount(order)})` : ''}` },
   ]
 
   return (
@@ -445,7 +448,7 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
         <input type="text" value={search} onChange={e => setSearch(e.target.value)}
           placeholder="חיפוש — אפשר כמה מילים בכל סדר (למשל: canon c80)"
           className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
-        {allCategories.length > 0 && (
+        {tab === 'catalog' && allCategories.length > 0 && (
           <div className="flex gap-1.5 flex-wrap">
             <button onClick={() => setCategoryFilter('')}
               className={`text-xs px-3 py-1.5 rounded-lg font-medium ${!categoryFilter ? 'bg-primary-600 text-white' : 'bg-slate-50 text-slate-600 hover:bg-slate-100'}`}>
@@ -501,11 +504,11 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
                   <React.Fragment key={r.key}>
                     <tr className={`${inOrder ? 'bg-primary-50/30' : ''} ${blocked ? dim : ''}`}>
                       <td className={`${td} font-bold`}>
-                        <Arrow open={isOpen} onClick={() => toggle(r.key)} />🎒 {k.name}
+                        <Arrow open={isOpen} onClick={() => toggle(r.key)} />📦 <span className="text-[10px] font-bold bg-violet-100 text-violet-700 px-1.5 py-0.5 rounded ml-1 align-middle">ערכה</span>{k.name}
                         {k.display_name_student && <span className="block text-[10px] font-normal text-slate-400 mr-7">לסטודנט: {k.display_name_student}</span>}
                       </td>
                       {Cat(k.category)}
-                      <td className={`${td} text-xs font-bold ${av ? 'text-emerald-700' : 'text-rose-700'}`}>{av ? 'פנויה' : (inOrder ? 'בהזמנה' : 'תפוסה')}</td>
+                      <td className={`${td} text-xs font-bold ${av ? 'text-emerald-700' : 'text-rose-700'}`}>{av ? 'זמינה' : (inOrder ? 'בהזמנה' : 'לא זמינה בתאריכים')}</td>
                       <td className={td}><QtyInput col="req" value={inOrder && lines.some(l => l.quantity > 0) ? 1 : 0} max={inOrder || av ? 1 : 0} onChange={v => setKitInOrder(k.id, v > 0)} disabled={!editable || busy || blocked} /></td>
                       <td className={td}><QtyInput col="iss" value={out ? 1 : (inOrder ? 0 : null)} allowEmpty max={1} accent={out ? 'match' : 'empty'} onChange={v => setKitIssued(k.id, !!v)} disabled={!editable || !canIssue || busy || blocked} /></td>
                       <td className={td}><QtyInput col="ret" value={back ? 1 : (out ? 0 : null)} allowEmpty max={1} accent={back ? 'match' : 'empty'} onChange={v => setKitReturned(k.id, !!v)} disabled={!editable || !canReturn || !out || busy} /></td>
@@ -527,7 +530,7 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
                 return (
                   <tr key={r.key} className={`${l ? 'bg-primary-50/30' : ''} ${blocked ? dim : ''}`}>
                     <td className={`${td} font-bold`}>
-                      {e.is_key_product && <span title="מוצר מפתח" className="ml-1">🔑</span>}📦 {e.name}
+                      {e.is_key_product && <span title="מוצר מפתח" className="ml-1">🔑</span>}🎒 {e.name}
                       {e.manufacturer && <span className="text-xs text-slate-400 mr-2 font-normal">({e.manufacturer})</span>}
                     </td>
                     {Cat(e.category)}
@@ -535,8 +538,10 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
                       <span className="text-slate-500">סה״כ </span><span className="font-bold">{e.quantity}</span>
                       {(inv.reserved ?? 0) > 0 && <span className="text-sky-700 mr-2">·{inv.reserved} שמור</span>}
                       {(inv.checked_out ?? 0) > 0 && <span className="text-orange-700 mr-2">·{inv.checked_out} בחוץ</span>}
-                      <div className={`font-bold ${av ? 'text-emerald-700' : 'text-rose-700'}`}>זמין לבד: {av}</div>
-                      {(inv.in_kits ?? 0) > 0 && <div className="text-[10px] text-slate-500">🎒 {inv.in_kits} בערכות</div>}
+                      {limited
+                        ? <div className={`font-bold ${av ? 'text-emerald-700' : 'text-rose-700'}`}>🔑 זמין: {av}</div>
+                        : <div className="text-[10px] text-slate-400">ללא הגבלת מלאי</div>}
+                      {(inv.in_kits ?? 0) > 0 && <div className="text-[10px] text-slate-500">{inv.in_kits} בערכות</div>}
                     </td>
                     <td className={td}><QtyInput col="req" value={ownQty(e.id)} max={maxQ} onChange={v => run(() => setEqQty(e.id, v))} disabled={!editable || busy || blocked} /></td>
                     <td className={td}><QtyInput col="iss" value={l ? (l.quantity_issued ?? null) : null} allowEmpty max={maxQ} accent={l ? accentIssued(l.quantity || 0, l.quantity_issued) : 'empty'} onChange={v => setEqIssuedFromCatalog(e.id, v)} disabled={!editable || !canIssue || busy || blocked} /></td>
@@ -554,7 +559,7 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
                 return (
                   <React.Fragment key={r.key}>
                     <tr className={`${inOrder ? 'bg-primary-50/30' : ''} ${blocked ? dim : ''}`}>
-                      <td className={`${td} font-bold`}><Arrow open={isOpen} onClick={() => toggle(r.key)} />🎒 {r.name}</td>
+                      <td className={`${td} font-bold`}><Arrow open={isOpen} onClick={() => toggle(r.key)} />📦 <span className="text-[10px] font-bold bg-violet-100 text-violet-700 px-1.5 py-0.5 rounded ml-1 align-middle">ערכה</span>{r.name}</td>
                       {Cat(r.category)}
                       <td className={`${td} text-xs font-bold ${free ? 'text-emerald-700' : 'text-rose-700'}`}>{free ? `זמין: ${free}` : 'לא זמין בתאריכים'}</td>
                       <td className={td}><QtyInput col="req" value={inOrder} max={max} onChange={v => setKitGroupQty(r.members, v)} disabled={!editable || busy || blocked} /></td>
@@ -571,13 +576,12 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
               const max = limited ? have + free : undefined
               const blocked = limited && max === 0
               const isKey = r.members.some(e => e.is_key_product)
-              const onlyKits = r.members.every(e => (eqInv(e.id).in_kits ?? 0) > 0) && free === 0 && !have
               return (
                 <tr key={r.key} className={`${have ? 'bg-primary-50/30' : ''} ${blocked ? dim : ''}`}>
-                  <td className={`${td} font-bold`}>{isKey && <span title="מוצר מפתח" className="ml-1">🔑</span>}📦 {r.name}</td>
+                  <td className={`${td} font-bold`}>{isKey && <span title="מוצר מפתח" className="ml-1">🔑</span>}🎒 {r.name}</td>
                   {Cat(r.category)}
                   <td className={`${td} text-xs font-bold ${blocked ? 'text-rose-700' : 'text-emerald-700'}`}>
-                    {blocked ? (onlyKits ? '🎒 רק דרך ערכה' : 'לא זמין בתאריכים') : `זמין: ${limited ? free : r.members.reduce((s, e) => s + eqAv(e), 0)}`}
+                    {blocked ? 'לא זמין בתאריכים' : (limited ? `זמין: ${free}` : 'זמין')}
                   </td>
                   <td className={td}><QtyInput col="req" value={have} max={max} onChange={v => setEqGroupQty(r.members, v)} disabled={!editable || busy || blocked} /></td>
                 </tr>
@@ -601,7 +605,7 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
                       <td className={`${td} font-bold`}>
                         <Arrow open={isOpen} onClick={() => toggle(r.key)} />
                         {someGap && <span className="text-rose-600 font-extrabold ml-1">⚠</span>}
-                        🎒 {r.name}
+                        📦 <span className="text-[10px] font-bold bg-violet-100 text-violet-700 px-1.5 py-0.5 rounded ml-1 align-middle">ערכה</span>{r.name}
                         {r.kit?.display_name_student && <span className="text-[10px] font-normal text-slate-400 mr-2">(לסטודנט: {r.kit.display_name_student})</span>}
                         {swapOpts.length > 0 && (
                           <select className="mr-2 text-[11px] border border-violet-200 rounded px-1 py-0.5 bg-white font-normal" value=""
@@ -638,7 +642,7 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
                 return (
                   <React.Fragment key={r.key}>
                     <tr className="bg-violet-50/40">
-                      <td className={`${td} font-bold`}><Arrow open={isOpen} onClick={() => toggle(r.key)} />🎒 {r.name}</td>
+                      <td className={`${td} font-bold`}><Arrow open={isOpen} onClick={() => toggle(r.key)} />📦 <span className="text-[10px] font-bold bg-violet-100 text-violet-700 px-1.5 py-0.5 rounded ml-1 align-middle">ערכה</span>{r.name}</td>
                       {Cat(r.category)}
                       <td className={`${td} bg-sky-50/30`}><QtyInput col="req" value={n} max={n + free} onChange={v => setKitGroupQty(r.members, v)} disabled={!editable || busy} /></td>
                       <td className={`${td} bg-orange-50/30 text-center text-xs text-slate-400`}>{iss === null ? '—' : 'ראה פירוט'}</td>
@@ -657,7 +661,7 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
               const ret = sumOrNull(r.lines, l => l.quantity_returned)
               return (
                 <tr key={r.key}>
-                  <td className={`${td} font-bold`}>📦 {r.name}</td>
+                  <td className={`${td} font-bold`}>🎒 {r.name}</td>
                   {Cat(r.category)}
                   <td className={`${td} bg-sky-50/30`}><QtyInput col="req" value={have} max={limited ? have + free : undefined} onChange={v => setEqGroupQty(r.members, v)} disabled={!editable || busy} /></td>
                   <td className={`${td} bg-orange-50/30`}><QtyInput col="iss" value={iss} allowEmpty accent={accentIssued(have, iss)} disabled /></td>

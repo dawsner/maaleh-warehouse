@@ -779,7 +779,7 @@ try:
     kits_by_code = {}
     for k in db.query(models.Kit).all():
         if k.name.endswith(")") and " (" in k.name:
-            kits_by_code[k.name.rsplit(" (", 1)[1][:-1].strip("()").strip()] = k
+            kits_by_code[k.name.rsplit(" (", 1)[1].rstrip(")").strip("()").strip()] = k
     kits_created = items_added = items_raised = 0
     for k in data["kits"]:
         kit = kits_by_code.get(k["code"])
@@ -798,6 +798,10 @@ try:
                 ki.quantity_needed = q; items_raised += 1
         kit.description = "ערכה " + k["code"] + " — " + str(len(existing) + sum(1 for n in k["parts"] if by_name[n].id not in existing)) + " פריטים"
     db.flush()
+    renamed = 0
+    for k in db.query(models.Kit).filter(models.Kit.name.like("%((%")).all():
+        k.name = k.name.replace("((", "(").replace("))", ")"); renamed += 1
+    print("שמות ערכות שתוקנו (סוגריים כפולים):", renamed)
     capped = 0
     for ki in db.query(models.KitItem).filter(models.KitItem.equipment_id != None).all():
         eqq = ki.equipment.quantity if ki.equipment else 0
