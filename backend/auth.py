@@ -35,9 +35,24 @@ if not SECRET_KEY:
         print("[FATAL] JWT_SECRET_KEY is required in production.", file=sys.stderr)
         print("        Generate one with: python -c \"import secrets; print(secrets.token_hex(32))\"", file=sys.stderr)
         sys.exit(1)
-    # Dev fallback - generates a new one each restart (sessions invalidated on restart in dev)
-    SECRET_KEY = secrets.token_hex(32)
-    print("[dev] Generated ephemeral JWT secret for development. Set JWT_SECRET_KEY in .env for stable sessions.")
+    # אין JWT_SECRET_KEY בסביבה — שומרים מפתח קבוע בקובץ ליד הקוד, כדי שהפעלה מחדש
+    # של השרת לא תנתק את כל המשתמשים (בעבר נוצר מפתח חדש בכל הפעלה).
+    _secret_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".jwt_secret")
+    try:
+        if os.path.exists(_secret_file):
+            SECRET_KEY = open(_secret_file).read().strip()
+        if not SECRET_KEY:
+            SECRET_KEY = secrets.token_hex(32)
+            with open(_secret_file, "w") as _f:
+                _f.write(SECRET_KEY)
+            try:
+                os.chmod(_secret_file, 0o600)
+            except OSError:
+                pass
+            print("[auth] Created persistent JWT secret (backend/.jwt_secret)")
+    except OSError:
+        SECRET_KEY = secrets.token_hex(32)
+        print("[auth] WARNING: could not persist JWT secret — sessions reset on restart")
 
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_DAYS = int(os.environ.get("ACCESS_TOKEN_EXPIRE_DAYS", "7"))

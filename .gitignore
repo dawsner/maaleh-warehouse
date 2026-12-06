@@ -47,3 +47,5 @@ logs/
 # Internal session scratch
 .backup_before_features/
 qa/
+
+backend/.jwt_secret
