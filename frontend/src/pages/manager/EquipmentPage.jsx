@@ -218,12 +218,12 @@ function InventoryTabs() {
       <Link to="/manager/equipment"
         className={`flex-1 py-2 px-4 rounded-xl text-sm font-bold text-center transition-all
           ${isEquipment ? 'bg-primary-600 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-50'}`}>
-        📦 ציוד
+        פריטים בודדים
       </Link>
       <Link to="/manager/kits"
         className={`flex-1 py-2 px-4 rounded-xl text-sm font-bold text-center transition-all
           ${!isEquipment ? 'bg-primary-600 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-50'}`}>
-        🎒 ערכות
+        ערכות (אוסף פריטים)
       </Link>
     </div>
   )
@@ -238,7 +238,7 @@ const CATEGORY_ICON = {
   'עדשות': '🔭', 'חצובות': '📐', 'אביזרים': '🔧', 'מוניטורים': '🖥️',
   'וויירלס': '📡', 'מקליטים': '🎚️',
 }
-const iconForCategory = (cat) => CATEGORY_ICON[cat] || '📦'
+const iconForCategory = (cat) => CATEGORY_ICON[cat] || '•'
 
 
 function EquipmentForm({ initial, onSubmit, onClose, loading, existingCategories = [] }) {
@@ -825,7 +825,7 @@ export default function EquipmentPage() {
             </button>
             <button onClick={openCreateKit}
               className="bg-purple-600 hover:bg-purple-700 text-white text-sm font-bold px-4 py-2 rounded-xl">
-              🎒 צור ערכה מהבחירה
+              + צור ערכה מהבחירה
             </button>
             <button onClick={clearSelection}
               className="bg-white border border-slate-200 text-slate-700 text-sm font-bold px-4 py-2 rounded-xl">
@@ -949,7 +949,7 @@ export default function EquipmentPage() {
                           <div className="flex flex-wrap gap-1">
                             {itemKits.map(k => (
                               <span key={k.id} className="bg-purple-50 text-purple-700 px-2 py-0.5 rounded text-[10px] font-bold">
-                                🎒 {k.name}
+                                ערכה · {k.name}
                               </span>
                             ))}
                           </div>
@@ -1101,7 +1101,7 @@ export default function EquipmentPage() {
           <div className="flex gap-2">
             <button onClick={submitNewKit}
               className="flex-1 bg-primary-600 hover:bg-primary-700 text-white font-bold py-2.5 rounded-xl">
-              🎒 צור ערכה
+              + צור ערכה
             </button>
             <button onClick={() => setCreatingKit(false)}
               className="flex-1 bg-slate-100 text-slate-700 font-bold py-2.5 rounded-xl">

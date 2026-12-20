@@ -206,6 +206,7 @@ class OrderItem(Base):
 
     order = relationship("Order", back_populates="items")
     kit = relationship("Kit", foreign_keys=[kit_id])
+    from_kit = relationship("Kit", foreign_keys=[from_kit_id])
     equipment = relationship("Equipment", foreign_keys=[equipment_id])
     added_by_user = relationship("User", foreign_keys=[added_by])
 

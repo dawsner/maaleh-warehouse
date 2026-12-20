@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ordersAPI, ORDER_STATUS_META } from '../../api'
+import OrderSummary, { summaryText } from '../../components/OrderSummary'
 import { format } from 'date-fns'
 
 const fmtDate = (d) => d ? format(new Date(d), 'dd/MM/yyyy') : '—'
@@ -40,7 +41,7 @@ function OrderCard({ order }) {
             )}
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            נפתחה {fmtDate(order.requested_at)} · {order.item_count} פריטים
+            נפתחה {fmtDate(order.requested_at)} · {summaryText(order)}
             {returned > 0 && ` · ${returned} הוחזרו`}
           </p>
         </div>
@@ -65,21 +66,7 @@ function OrderCard({ order }) {
         </div>
       )}
 
-      {/* preview של פריטים */}
-      {order.items?.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 mt-3">
-          {order.items.slice(0, 5).map(it => (
-            <span key={it.id} className={`text-xs px-2 py-1 rounded-lg
-              ${it.returned_at ? 'bg-green-50 text-green-700 line-through' : 'bg-slate-100 text-slate-600'}`}>
-              {it.kit ? '🎒' : '📦'} {it.kit?.name || it.equipment?.name}
-              {!it.kit && it.quantity > 1 && ` ×${it.quantity}`}
-            </span>
-          ))}
-          {order.items.length > 5 && (
-            <span className="text-xs text-slate-400 px-2 py-1">+ {order.items.length - 5} נוספים</span>
-          )}
-        </div>
-      )}
+      <OrderSummary order={order} student />
     </Link>
   )
 }

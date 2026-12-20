@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { useStudyYears, yearName, parseYears } from '../../lib/years'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ordersAPI, ORDER_STATUS_META } from '../../api'
+import OrderSummary, { summaryText } from '../../components/OrderSummary'
 import { format } from 'date-fns'
 
 const fmtDate = (d) => d ? format(new Date(d), 'dd/MM/yyyy') : '—'
@@ -21,7 +22,8 @@ function StatusPill({ status }) {
 
 export default function OrdersPage() {
   const studyYears = useStudyYears()
-  const [tab, setTab] = useState('pending')
+  const [params] = useSearchParams()
+  const [tab, setTab] = useState(() => TABS.some(t => t.key === params.get('tab')) ? params.get('tab') : 'pending')
   const [orders, setOrders] = useState([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -110,8 +112,7 @@ export default function OrdersPage() {
                     )}
                   </div>
                   <p className="text-sm text-slate-600 mt-1 truncate">
-                    {o.student?.name} {yearLabel(o.student?.year)} · {o.item_count} פריטים
-                    {o.returned_count > 0 && ` · ${o.returned_count} הוחזרו`}
+                    {o.student?.name} {yearLabel(o.student?.year)} · {summaryText(o)}
                   </p>
                 </div>
                 <div className="text-slate-400 text-xl">‹</div>
@@ -123,17 +124,7 @@ export default function OrdersPage() {
                 {o.due_date && <span className={o.is_overdue ? 'text-rose-600 font-bold' : 'text-amber-600 font-semibold'}>החזרה: {fmtDate(o.due_date)}</span>}
               </div>
 
-              {o.items?.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 mt-2">
-                  {o.items.slice(0, 4).map(it => (
-                    <span key={it.id} className={`text-xs px-2 py-0.5 rounded
-                      ${it.returned_at ? 'bg-green-50 text-green-700 line-through' : 'bg-slate-100 text-slate-600'}`}>
-                      {it.kit ? '🎒' : '📦'} {it.kit?.name || it.equipment?.name}
-                    </span>
-                  ))}
-                  {o.items.length > 4 && <span className="text-xs text-slate-400">+{o.items.length - 4} נוספים</span>}
-                </div>
-              )}
+              <OrderSummary order={o} />
             </Link>
           ))}
         </div>

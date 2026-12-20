@@ -2,6 +2,7 @@
 הזמנה = יחידה אחת שמכילה מספר פריטים (ערכות ו/או ציוד בודד).
 ניתן לעריכה חיה ע"י סטודנט ומנהל עד שהמנהל סוגר אותה במפורש.
 """
+import re
 import json
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
@@ -281,6 +282,7 @@ def _orders_query(db: Session):
         joinedload(models.Order.student),
         joinedload(models.Order.items).joinedload(models.OrderItem.kit).joinedload(models.Kit.items).joinedload(models.KitItem.equipment),
         joinedload(models.Order.items).joinedload(models.OrderItem.equipment),
+        joinedload(models.Order.items).joinedload(models.OrderItem.from_kit),
     )
 
 
@@ -307,11 +309,43 @@ def _notify_late_change(db: Session, order: models.Order, changed_by: models.Use
             print(f"[notify] warning: {e}")
 
 
+def _kit_base(name: str) -> str:
+    """שם ערכה בלי קוד המחסן: 'מצלמה Canon EOS 1200D (DSLR3)' → 'מצלמה Canon EOS 1200D'."""
+    n = re.sub(r"\s*\([^()]*\)\s*$", "", name or "")
+    n = re.sub(r"\s*#\s*\d+\s*$", "", n).strip()
+    return n or (name or "ערכה")
+
+
+def _summary(order: models.Order):
+    kits, loose = {}, {}
+    for it in order.items:
+        kid = it.from_kit_id or it.kit_id
+        if kid:
+            k = it.from_kit or it.kit
+            if kid not in kits:
+                nm = k.name if k else "ערכה"
+                kits[kid] = {"type": "kit", "id": kid, "name": nm,
+                             "student_name": ((k.display_name_student or "").strip() if k else "") or _kit_base(nm), "qty": 1}
+        elif it.equipment_id:
+            e = it.equipment
+            q = max(it.quantity or 0, it.quantity_issued or 0)
+            if it.equipment_id in loose:
+                loose[it.equipment_id]["qty"] += q
+            else:
+                nm = e.name if e else "פריט"
+                loose[it.equipment_id] = {"type": "item", "id": it.equipment_id, "name": nm,
+                                          "student_name": ((e.display_name_student or "").strip() if e else "") or nm, "qty": q}
+    return list(kits.values()) + list(loose.values())
+
+
 def _enrich(order: models.Order) -> schemas.OrderOut:
     """הוספת שדות מחושבים (item_count, returned_count, is_overdue, days_overdue)."""
     data = schemas.OrderOut.model_validate(order, from_attributes=True)
     data.item_count = len(order.items)
     data.returned_count = sum(1 for it in order.items if it.returned_at is not None)
+    data.summary = _summary(order)
+    data.kit_count = sum(1 for x in data.summary if x["type"] == "kit")
+    data.loose_count = sum(1 for x in data.summary if x["type"] == "item")
     # crew מאוחסן כ-TEXT JSON — פירוק לרשימה
     parsed_crew = _parse_crew(order.crew)
     if parsed_crew is not None:
@@ -319,7 +353,7 @@ def _enrich(order: models.Order) -> schemas.OrderOut:
             data.crew = [schemas.CrewMember(**c) if isinstance(c, dict) else c for c in parsed_crew]
         except Exception:
             data.crew = None
-    if order.status == "active" and order.due_date:
+    if order.status in ("active", "checked_out") and order.due_date:
         now = datetime.utcnow()
         if now > order.due_date:
             delta = now - order.due_date

@@ -22,7 +22,17 @@ const matchAll = (ws, parts) => {
 }
 const heCmp = (a, b) => String(a || '').localeCompare(String(b || ''), 'he')
 const dispEq = (e) => (e?.display_name_student || '').trim() || e?.name || 'פריט'
-const dispKit = (k) => (k?.display_name_student || '').trim() || k?.name || 'ערכה'
+// שם הערכה בלי קוד המחסן בסוגריים: "מצלמה Canon EOS 1200D (DSLR3)" → "מצלמה Canon EOS 1200D".
+// כך כל הערכות מאותו דגם מתקבצות אוטומטית לשורה אחת אצל הסטודנט (גם בלי להגדיר "שם לסטודנט").
+export const kitBaseName = (name) => String(name || '').replace(/\s*\([^()]*\)\s*$/, '').replace(/\s*#\s*\d+\s*$/, '').trim() || name
+export const dispKit = (k) => (k?.display_name_student || '').trim() || kitBaseName(k?.name) || 'ערכה'
+
+// תגית ערכה אחידה בכל המערכת (במקום אימוג'י מבלבלים)
+export const KitTag = ({ n }) => (
+  <span className="text-[10px] font-bold bg-violet-100 text-violet-700 px-1.5 py-0.5 rounded ml-1.5 align-middle whitespace-nowrap">
+    ערכה{n ? ` · ${n} פריטים` : ''}
+  </span>
+)
 
 // מעבר בין שורות באותה עמודה (Enter / חצים)
 function moveFocus(el, dir) {
@@ -110,6 +120,8 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
   const [open, setOpen] = useState(() => new Set())
   const [busy, setBusy] = useState(false)
   const toggle = (k) => setOpen(s => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n })
+  // בלשונית "בהזמנה" ערכות פתוחות כברירת מחדל (רואים את כל הפריטים), בקטלוג — סגורות
+  const isOpenKey = (k) => tab === 'order' ? !open.has(k) : open.has(k)
 
   const isDraft = order.status === 'draft'
   const canIssue = ['draft', 'pending', 'ready', 'checked_out'].includes(order.status)
@@ -228,11 +240,18 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
   const setKitIssued = (kid, on) => run(async () => {
     const lines = kitLines[kid]
     if (!lines) { if (on) await ordersAPI.addItem(id, { kit_id: kid, as_issued: true }); return }
-    for (const l of lines) await ordersAPI.updateItem(id, l.id, { quantity_issued: on ? Math.max(l.quantity || 0, 1) : 0 })
+    // "הכל יצא" — רק פריטים שעוד לא סומנו (כדי לא לדרוס פריט שהמחסן כבר הוריד כחסר)
+    for (const l of lines) {
+      if (on && l.quantity_issued !== null && l.quantity_issued !== undefined) continue
+      await ordersAPI.updateItem(id, l.id, { quantity_issued: on ? Math.max(l.quantity || 0, 1) : 0 })
+    }
     if (!on && lines.every(l => !(l.quantity > 0))) await ordersAPI.removeKit(id, kid)
   })
   const setKitReturned = (kid, on) => run(async () => {
-    for (const l of (kitLines[kid] || [])) await ordersAPI.updateItem(id, l.id, { quantity_returned: on ? (l.quantity_issued || 0) : 0 })
+    for (const l of (kitLines[kid] || [])) {
+      if (on && (!(l.quantity_issued > 0) || (l.quantity_returned !== null && l.quantity_returned !== undefined))) continue
+      await ordersAPI.updateItem(id, l.id, { quantity_returned: on ? (l.quantity_issued || 0) : 0 })
+    }
   })
   // מחסן: יצא ישר מהרשימה (הוזמן=0)
   const setEqIssuedFromCatalog = (eid, q) => run(async () => {
@@ -361,7 +380,7 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
         <td className={`${td} ${indent ? 'pr-10' : ''}`}>
           {indent && <span className="text-slate-300 ml-1">└</span>}
           {gap && <span className="text-rose-600 font-extrabold ml-1">⚠</span>}
-          <span className={indent ? 'text-slate-700' : 'font-bold text-slate-800'}>{!indent && '🎒 '}{label}</span>
+          <span className={indent ? 'text-slate-700' : 'font-bold text-slate-800'}>{label}</span>
           {isAdmin && swapOptions && swapOptions.length > 0 && (
             <select className="mr-2 text-[11px] border border-slate-200 rounded px-1 py-0.5 bg-white" value=""
               onChange={e => e.target.value && swapItem(l.id, +e.target.value)} disabled={!editable || busy}>
@@ -424,6 +443,7 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
         <p className="text-xs text-slate-500 mt-1">
           הקלד מספר בעמודת הכמות כדי להוסיף או לעדכן, 0 מסיר. Enter / חץ למטה עוברים לשורה הבאה באותה עמודה.
           {isAdmin && ' ברשימת הציוד אפשר להקליד ישר בעמודת "יצא" — הפריט ייכנס עם הוזמן 0.'}
+          {isAdmin && ' ערכה = אוסף פריטים: בוחרים מהרשימה איזו ערכה יוצאת, ומסמנים יצא/חזר לכל פריט בנפרד (חסר = מורידים את המספר).'}
         </p>
       </div>
 
@@ -489,7 +509,7 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
           <tbody className="divide-y divide-slate-50">
             {/* ================= רשימת ציוד להזמנה ================= */}
             {tab === 'catalog' && (hasDates || isAdmin) && catalogRows.map(r => {
-              const isOpen = open.has(r.key)
+              const isOpen = isOpenKey(r.key)
               const cols = isAdmin ? 6 : 4
 
               if (r.type === 'kit') { // מחסן — ערכה ספציפית
@@ -504,7 +524,7 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
                   <React.Fragment key={r.key}>
                     <tr className={`${inOrder ? 'bg-primary-50/30' : ''} ${blocked ? dim : ''}`}>
                       <td className={`${td} font-bold`}>
-                        <Arrow open={isOpen} onClick={() => toggle(r.key)} />📦 <span className="text-[10px] font-bold bg-violet-100 text-violet-700 px-1.5 py-0.5 rounded ml-1 align-middle">ערכה</span>{k.name}
+                        <Arrow open={isOpen} onClick={() => toggle(r.key)} /><KitTag n={(k.items || []).length} />{k.name}
                         {k.display_name_student && <span className="block text-[10px] font-normal text-slate-400 mr-7">לסטודנט: {k.display_name_student}</span>}
                       </td>
                       {Cat(k.category)}
@@ -530,7 +550,7 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
                 return (
                   <tr key={r.key} className={`${l ? 'bg-primary-50/30' : ''} ${blocked ? dim : ''}`}>
                     <td className={`${td} font-bold`}>
-                      {e.is_key_product && <span title="מוצר מפתח" className="ml-1">🔑</span>}🎒 {e.name}
+                      {e.is_key_product && <span title="מוצר מפתח" className="ml-1">🔑</span>}{e.name}
                       {e.manufacturer && <span className="text-xs text-slate-400 mr-2 font-normal">({e.manufacturer})</span>}
                     </td>
                     {Cat(e.category)}
@@ -559,7 +579,7 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
                 return (
                   <React.Fragment key={r.key}>
                     <tr className={`${inOrder ? 'bg-primary-50/30' : ''} ${blocked ? dim : ''}`}>
-                      <td className={`${td} font-bold`}><Arrow open={isOpen} onClick={() => toggle(r.key)} />📦 <span className="text-[10px] font-bold bg-violet-100 text-violet-700 px-1.5 py-0.5 rounded ml-1 align-middle">ערכה</span>{r.name}</td>
+                      <td className={`${td} font-bold`}><Arrow open={isOpen} onClick={() => toggle(r.key)} /><KitTag n={(sample?.items || []).length} />{r.name}</td>
                       {Cat(r.category)}
                       <td className={`${td} text-xs font-bold ${free ? 'text-emerald-700' : 'text-rose-700'}`}>{free ? `זמין: ${free}` : 'לא זמין בתאריכים'}</td>
                       <td className={td}><QtyInput col="req" value={inOrder} max={max} onChange={v => setKitGroupQty(r.members, v)} disabled={!editable || busy || blocked} /></td>
@@ -578,7 +598,7 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
               const isKey = r.members.some(e => e.is_key_product)
               return (
                 <tr key={r.key} className={`${have ? 'bg-primary-50/30' : ''} ${blocked ? dim : ''}`}>
-                  <td className={`${td} font-bold`}>{isKey && <span title="מוצר מפתח" className="ml-1">🔑</span>}🎒 {r.name}</td>
+                  <td className={`${td} font-bold`}>{isKey && <span title="מוצר מפתח" className="ml-1">🔑</span>}{r.name}</td>
                   {Cat(r.category)}
                   <td className={`${td} text-xs font-bold ${blocked ? 'text-rose-700' : 'text-emerald-700'}`}>
                     {blocked ? 'לא זמין בתאריכים' : (limited ? `זמין: ${free}` : 'זמין')}
@@ -590,36 +610,78 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
 
             {/* ================= בהזמנה ================= */}
             {tab === 'order' && orderRows.map(r => {
-              const isOpen = open.has(r.key)
+              const isOpen = isOpenKey(r.key)
 
-              if (r.type === 'kit') { // מחסן — ערכה ספציפית בהזמנה
+              if (r.type === 'kit') { // מחסן — ערכה ספציפית בהזמנה = אוסף פריטים חי
                 const lines = r.lines
-                const out = lines.every(l => (l.quantity_issued || 0) > 0)
-                const back = out && lines.every(l => (l.quantity_returned || 0) >= (l.quantity_issued || 0))
+                const partsReq = lines.filter(l => (l.quantity || 0) > 0 || (l.quantity_issued || 0) > 0)
+                const nIss = lines.filter(l => (l.quantity_issued || 0) > 0).length
+                const nRet = lines.filter(l => (l.quantity_issued || 0) > 0 && (l.quantity_returned || 0) >= (l.quantity_issued || 0)).length
+                const set = (v) => v !== null && v !== undefined
+                const allOut = lines.length > 0 && lines.every(l => set(l.quantity_issued))
+                const allBack = nIss > 0 && lines.filter(l => (l.quantity_issued || 0) > 0).every(l => set(l.quantity_returned))
                 const someGap = lines.some(l => accentIssued(l.quantity || 0, l.quantity_issued) === 'gap' || accentReturned(l.quantity_issued, l.quantity_returned) === 'gap')
-                const group = kitGroups[dispKit(r.kit)] || []
-                const swapOpts = group.filter(k => k.id !== r.kid && !kitLines[k.id] && kitAv(k.id) > 0)
+                const groupName = dispKit(r.kit)
+                const group = kitGroups[groupName] || []
+                const freeOf = (k) => k.id !== r.kid && !kitLines[k.id] && kitAv(k.id) > 0
+                const sameOpts = group.filter(freeOf)
+                const otherOpts = allKits.filter(k => k.category === r.category && dispKit(k) !== groupName && freeOf(k))
+                const inOrderOfGroup = Object.keys(kitLines).filter(kid => dispKit(kitById[kid] || {}) === groupName).length
+                const btn = 'text-[11px] font-bold px-2 py-1 rounded-lg disabled:opacity-40'
                 return (
                   <React.Fragment key={r.key}>
-                    <tr className={someGap ? 'bg-rose-50' : 'bg-violet-50/40'}>
-                      <td className={`${td} font-bold`}>
-                        <Arrow open={isOpen} onClick={() => toggle(r.key)} />
-                        {someGap && <span className="text-rose-600 font-extrabold ml-1">⚠</span>}
-                        📦 <span className="text-[10px] font-bold bg-violet-100 text-violet-700 px-1.5 py-0.5 rounded ml-1 align-middle">ערכה</span>{r.name}
-                        {r.kit?.display_name_student && <span className="text-[10px] font-normal text-slate-400 mr-2">(לסטודנט: {r.kit.display_name_student})</span>}
-                        {swapOpts.length > 0 && (
-                          <select className="mr-2 text-[11px] border border-violet-200 rounded px-1 py-0.5 bg-white font-normal" value=""
-                            onChange={e => e.target.value && swapKit(r.kid, +e.target.value)} disabled={!editable || busy}>
-                            <option value="">⇄ החלף ערכה…</option>
-                            {swapOpts.map(k => <option key={k.id} value={k.id}>{k.name}</option>)}
-                          </select>
-                        )}
-                        <span className="text-[10px] font-normal text-slate-400 mr-2">{lines.length} פריטים</span>
+                    <tr className={someGap ? 'bg-rose-50' : 'bg-violet-50/50'}>
+                      <td className={`${td} font-bold`} colSpan={2}>
+                        <div className="flex items-center flex-wrap gap-y-1">
+                          <Arrow open={isOpen} onClick={() => toggle(r.key)} />
+                          {someGap && <span className="text-rose-600 font-extrabold ml-1">⚠</span>}
+                          <KitTag n={lines.length} />
+                          {/* בחירת איזו ערכה בפועל יוצאת */}
+                          {editable && (sameOpts.length > 0 || otherOpts.length > 0) ? (
+                            <select className="text-sm font-bold border border-violet-300 rounded-lg px-2 py-1 bg-white max-w-[22rem]"
+                              value={r.kid} disabled={busy}
+                              title="בחר איזו ערכה בפועל יוצאת"
+                              onChange={e => +e.target.value !== r.kid && swapKit(r.kid, +e.target.value)}>
+                              <option value={r.kid}>{r.name}</option>
+                              {sameOpts.length > 0 && <optgroup label={`אותו סוג — ${groupName}`}>
+                                {sameOpts.map(k => <option key={k.id} value={k.id}>{k.name}</option>)}
+                              </optgroup>}
+                              {otherOpts.length > 0 && <optgroup label={`ערכות אחרות ב${r.category}`}>
+                                {otherOpts.map(k => <option key={k.id} value={k.id}>{k.name}</option>)}
+                              </optgroup>}
+                            </select>
+                          ) : <span>{r.name}</span>}
+                          {editable && sameOpts.length > 0 && (
+                            <button type="button" disabled={busy} onClick={() => setKitInOrder(sameOpts[0].id, true)}
+                              className={`${btn} mr-2 bg-white border border-violet-200 text-violet-700 hover:bg-violet-50`}
+                              title={`יש עוד ${sameOpts.length} פנויות מסוג זה`}>
+                              + עוד ערכה מסוג זה ({inOrderOfGroup} בהזמנה)
+                            </button>
+                          )}
+                          {editable && (
+                            <button type="button" disabled={busy}
+                              onClick={() => confirm(`להסיר את הערכה '${r.name}' מההזמנה?`) && run(() => ordersAPI.removeKit(id, r.kid))}
+                              className={`${btn} mr-1 text-rose-600 hover:bg-rose-50`}>✕ הסר ערכה</button>
+                          )}
+                        </div>
+                        <div className="text-[11px] font-normal text-slate-500 mt-1 mr-7">
+                          {partsReq.length} פריטים בערכה · יצאו {nIss}/{lines.length}{canReturn || nRet ? ` · חזרו ${nRet}/${nIss}` : ''}
+                          {r.kit?.display_name_student && <span className="text-slate-400"> · לסטודנט: {r.kit.display_name_student}</span>}
+                        </div>
                       </td>
-                      {Cat(r.category)}
-                      <td className={`${td} bg-sky-50/30`}><QtyInput col="req" value={lines.some(l => l.quantity > 0) ? 1 : 0} max={1} onChange={v => setKitInOrder(r.kid, v > 0)} disabled={!editable || busy} /></td>
-                      <td className={`${td} bg-orange-50/30`}><QtyInput col="iss" value={out ? 1 : 0} max={1} accent={out ? 'match' : 'empty'} onChange={v => setKitIssued(r.kid, !!v)} disabled={!editable || !canIssue || busy} /></td>
-                      <td className={`${td} bg-emerald-50/30`}><QtyInput col="ret" value={back ? 1 : 0} max={1} accent={back ? 'match' : 'empty'} onChange={v => setKitReturned(r.kid, !!v)} disabled={!editable || !canReturn || !out || busy} /></td>
+                      <td className={`${td} bg-sky-50/30 text-center text-[11px] text-slate-400`}>לפי פריט ↓</td>
+                      <td className={`${td} bg-orange-50/30 text-center`}>
+                        {allOut
+                          ? <span className={`text-[11px] font-bold ${nIss < lines.length ? 'text-rose-700' : 'text-emerald-700'}`}>{nIss < lines.length ? `⚠ יצאה חסרה` : '✓ יצאה'}</span>
+                          : <button type="button" disabled={!editable || !canIssue || busy} onClick={() => setKitIssued(r.kid, true)}
+                              className={`${btn} bg-orange-100 text-orange-800 hover:bg-orange-200`}>✓ הכל יצא</button>}
+                      </td>
+                      <td className={`${td} bg-emerald-50/30 text-center`}>
+                        {allBack
+                          ? <span className={`text-[11px] font-bold ${nRet < nIss ? 'text-rose-700' : 'text-emerald-700'}`}>{nRet < nIss ? '⚠ חזרה חסרה' : '✓ חזרה'}</span>
+                          : <button type="button" disabled={!editable || !canReturn || !nIss || busy} onClick={() => setKitReturned(r.kid, true)}
+                              className={`${btn} bg-emerald-100 text-emerald-800 hover:bg-emerald-200`}>✓ הכל חזר</button>}
+                      </td>
                     </tr>
                     {isOpen && [...lines].sort((a, b) => heCmp(eqById[a.equipment_id]?.name, eqById[b.equipment_id]?.name)).map(l => (
                       LineRow({ l, indent: true, label: eqById[l.equipment_id]?.name || l.equipment?.name || 'פריט' })
@@ -642,11 +704,14 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
                 return (
                   <React.Fragment key={r.key}>
                     <tr className="bg-violet-50/40">
-                      <td className={`${td} font-bold`}><Arrow open={isOpen} onClick={() => toggle(r.key)} />📦 <span className="text-[10px] font-bold bg-violet-100 text-violet-700 px-1.5 py-0.5 rounded ml-1 align-middle">ערכה</span>{r.name}</td>
+                      <td className={`${td} font-bold`}>
+                        <Arrow open={isOpen} onClick={() => toggle(r.key)} /><KitTag />{r.name}
+                        <div className="text-[11px] font-normal text-slate-500 mt-0.5 mr-7">{n > 1 ? `${n} ערכות · ` : ''}הפריטים בערכה מפורטים למטה</div>
+                      </td>
                       {Cat(r.category)}
                       <td className={`${td} bg-sky-50/30`}><QtyInput col="req" value={n} max={n + free} onChange={v => setKitGroupQty(r.members, v)} disabled={!editable || busy} /></td>
-                      <td className={`${td} bg-orange-50/30 text-center text-xs text-slate-400`}>{iss === null ? '—' : 'ראה פירוט'}</td>
-                      <td className={`${td} bg-emerald-50/30 text-center text-xs text-slate-400`}>{ret === null ? '—' : 'ראה פירוט'}</td>
+                      <td className={`${td} bg-orange-50/30 text-center text-[11px] text-slate-500`}>{iss === null ? '—' : `יצאו ${r.lines.filter(l => l.quantity_issued > 0).length}/${r.lines.length}`}</td>
+                      <td className={`${td} bg-emerald-50/30 text-center text-[11px] text-slate-500`}>{ret === null ? '—' : `חזרו ${r.lines.filter(l => l.quantity_returned > 0).length}/${r.lines.filter(l => l.quantity_issued > 0).length}`}</td>
                     </tr>
                     {isOpen && AggParts(r.lines)}
                   </React.Fragment>
@@ -661,7 +726,7 @@ export default function OrderItems({ role, order, allKits, allEquipment, availab
               const ret = sumOrNull(r.lines, l => l.quantity_returned)
               return (
                 <tr key={r.key}>
-                  <td className={`${td} font-bold`}>🎒 {r.name}</td>
+                  <td className={`${td} font-bold`}>{r.name}</td>
                   {Cat(r.category)}
                   <td className={`${td} bg-sky-50/30`}><QtyInput col="req" value={have} max={limited ? have + free : undefined} onChange={v => setEqGroupQty(r.members, v)} disabled={!editable || busy} /></td>
                   <td className={`${td} bg-orange-50/30`}><QtyInput col="iss" value={iss} allowEmpty accent={accentIssued(have, iss)} disabled /></td>

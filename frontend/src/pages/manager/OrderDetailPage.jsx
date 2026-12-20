@@ -15,7 +15,7 @@ const toLocalInput = (iso) => {
 
 const EDITABLE = new Set(['draft', 'pending', 'ready', 'checked_out', 'returned'])
 const TABS = [
-  { key: 'catalog', label: '🎒📦 קטלוג' },
+  { key: 'catalog', label: 'קטלוג' },
   { key: 'order',   label: '📋 בהזמנה' },
 ]
 
@@ -443,7 +443,7 @@ export default function OrderDetailPage() {
                 catch (e) { alert(e.response?.data?.detail || 'שגיאה') }
               }}
                 className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-4 py-2 rounded-xl shadow-sm">
-                🎒 סמן כמוכן לאיסוף
+                ✅ סמן כמוכן לאיסוף
               </button>
               <button onClick={() => setShowReject(true)} className="bg-red-50 hover:bg-red-100 text-red-700 text-sm font-bold px-4 py-2 rounded-xl">✕ דחה</button>
             </>

@@ -17,7 +17,7 @@ const toLocalInput = (iso) => {
 
 const EDITABLE = new Set(['draft', 'pending', 'ready', 'checked_out', 'returned'])
 const TABS = [
-  { key: 'catalog', label: '🎒📦 קטלוג — ערכות וציוד' },
+  { key: 'catalog', label: 'קטלוג — ערכות וציוד' },
   { key: 'order',   label: '📋 בהזמנה' },
 ]
 
@@ -371,7 +371,7 @@ export default function OrderDetail() {
       {order.status === 'ready' && (
         <div className="bg-blue-50 border-2 border-blue-300 rounded-xl px-4 py-3 text-sm text-blue-900 flex items-center justify-between gap-3 flex-wrap">
           <div>
-            <strong>🎒 הציוד מוכן לאיסוף!</strong> כשתגיע למחסן לקחת — סמן את התקנון ולחץ "אני חותם".
+            <strong>✅ הציוד מוכן לאיסוף!</strong> כשתגיע למחסן לקחת — סמן את התקנון ולחץ "אני חותם".
           </div>
           <div className="flex items-center gap-3 flex-wrap">
             <label className="flex items-center gap-2 cursor-pointer bg-white border border-blue-200 rounded-lg px-3 py-2">

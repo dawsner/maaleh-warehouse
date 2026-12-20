@@ -367,6 +367,11 @@ class OrderOut(BaseModel):
     # שדות מחושבים
     item_count: int = 0
     returned_count: int = 0
+    # תקציר להצגה ברשימות: ערכה = שורה אחת (לא כל החלקים שלה)
+    # [{"type": "kit"|"item", "name": str, "student_name": str, "qty": int}]
+    summary: List[dict] = []
+    kit_count: int = 0
+    loose_count: int = 0
     is_overdue: bool = False
     days_overdue: int = 0
 

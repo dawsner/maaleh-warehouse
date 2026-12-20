@@ -1,364 +1,175 @@
-import React, { useState, useEffect } from 'react'
-import { useStudyYears, yearName, parseYears } from '../../lib/years'
+import React, { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { usersAPI, ordersAPI, reportsAPI, activityAPI } from '../../api'
-import StatusBadge from '../../components/StatusBadge'
-import { format } from 'date-fns'
+import { ordersAPI, ORDER_STATUS_META } from '../../api'
+import { yearName } from '../../lib/years'
+import OrderSummary from '../../components/OrderSummary'
+import { format, isToday, isTomorrow } from 'date-fns'
 
-function StatCard({ icon, label, value, color, onClick }) {
+/*
+ * לוח בקרה למחסן — רק מה שצריך לטפל בו: הזמנות.
+ * (נתוני ציוד/ערכות נמצאים בעמוד "ציוד וערכות")
+ */
+
+const fmt = (d) => d ? format(new Date(d), 'dd/MM HH:mm') : '—'
+const dayLabel = (d) => !d ? '' : isToday(new Date(d)) ? 'היום' : isTomorrow(new Date(d)) ? 'מחר' : format(new Date(d), 'dd/MM')
+
+function Card({ label, value, hint, tone, onClick }) {
+  const tones = {
+    sky: 'border-sky-200 bg-sky-50 text-sky-800',
+    blue: 'border-blue-200 bg-blue-50 text-blue-800',
+    orange: 'border-orange-200 bg-orange-50 text-orange-800',
+    rose: 'border-rose-300 bg-rose-50 text-rose-800',
+    emerald: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+  }
+  const zero = !value
   return (
-    <button
-      onClick={onClick}
-      className={`bg-white rounded-2xl p-6 shadow-sm border border-slate-100 text-right w-full hover:shadow-md transition-all card-hover ${onClick ? 'cursor-pointer' : 'cursor-default'}`}
-    >
-      <div className={`w-12 h-12 rounded-xl flex items-center justify-center text-2xl mb-4 ${color}`}>
-        {icon}
-      </div>
-      <p className="text-3xl font-extrabold text-slate-800 mb-1">{value}</p>
-      <p className="text-sm text-slate-500 font-medium">{label}</p>
+    <button onClick={onClick}
+      className={`rounded-2xl border-2 p-4 text-right w-full transition-all hover:shadow-md
+        ${zero ? 'border-slate-100 bg-white text-slate-400' : tones[tone]}`}>
+      <p className="text-4xl font-extrabold leading-none">{value}</p>
+      <p className="text-sm font-bold mt-2">{label}</p>
+      {hint && <p className="text-[11px] opacity-75 mt-0.5">{hint}</p>}
     </button>
   )
 }
 
-export default function ManagerDashboard() {
-  const studyYears = useStudyYears()
-  const [stats, setStats] = useState(null)
-  const [pendingLoans, setPendingLoans] = useState([])
-  const [report, setReport] = useState(null)
-  const [activity, setActivity] = useState([])
-  const [loading, setLoading] = useState(true)
-  const navigate = useNavigate()
+function OrderRow({ o, note, noteTone = 'slate', onOpen }) {
+  const meta = ORDER_STATUS_META[o.status] || { label: o.status, color: 'bg-slate-100' }
+  const tones = { rose: 'text-rose-700 bg-rose-50', amber: 'text-amber-800 bg-amber-50', slate: 'text-slate-600 bg-slate-50', blue: 'text-blue-700 bg-blue-50' }
+  return (
+    <button onClick={onOpen} className="w-full text-right px-4 py-3 hover:bg-slate-50 transition-colors flex items-start gap-3">
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="font-bold text-slate-800">#{o.id} · {o.student?.name}</span>
+          {o.student?.year && <span className="text-xs text-slate-400">{yearName(null, o.student.year)}</span>}
+          <span className={`text-[11px] font-bold px-2 py-0.5 rounded ${meta.color}`}>{meta.label}</span>
+          {note && <span className={`text-[11px] font-bold px-2 py-0.5 rounded ${tones[noteTone]}`}>{note}</span>}
+        </div>
+        {o.production_name && <p className="text-xs text-slate-500 mt-0.5">🎬 {o.production_name}</p>}
+        <p className="text-xs text-slate-500 mt-0.5">איסוף: {fmt(o.loan_date)} · החזרה: {fmt(o.due_date)}</p>
+        <OrderSummary order={o} max={4} />
+      </div>
+      <span className="text-primary-600 text-sm font-bold self-center whitespace-nowrap">פתח ‹</span>
+    </button>
+  )
+}
 
+function Section({ title, count, empty, children, tone = 'slate' }) {
+  const head = { rose: 'text-rose-700', slate: 'text-slate-800', sky: 'text-sky-800', blue: 'text-blue-800', orange: 'text-orange-800' }
+  return (
+    <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+      <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+        <h2 className={`font-extrabold ${head[tone]}`}>{title}</h2>
+        <span className="text-xs font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-lg">{count}</span>
+      </div>
+      {count === 0
+        ? <p className="px-4 py-6 text-center text-sm text-slate-400">{empty}</p>
+        : <div className="divide-y divide-slate-50">{children}</div>}
+    </div>
+  )
+}
+
+export default function ManagerDashboard() {
+  const navigate = useNavigate()
+  const [orders, setOrders] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [updated, setUpdated] = useState(null)
+
+  const load = async () => {
+    try {
+      const r = await ordersAPI.getAll({ status: 'pending,ready,checked_out,returned' })
+      setOrders(r.data || [])
+      setUpdated(new Date())
+    } catch (e) { console.error(e) }
+    finally { setLoading(false) }
+  }
   useEffect(() => {
-    async function load() {
-      try {
-        const [statsRes, loansRes, reportRes, activityRes] = await Promise.all([
-          usersAPI.getStats(),
-          ordersAPI.getAll({ status: 'pending' }),
-          reportsAPI.getOverview().catch(() => ({ data: null })),
-          activityAPI.getAll({ limit: 8 }).catch(() => ({ data: [] })),
-        ])
-        setStats(statsRes.data)
-        setPendingLoans(loansRes.data.slice(0, 5))
-        setReport(reportRes.data)
-        setActivity(activityRes.data || [])
-      } catch (e) {
-        console.error(e)
-      } finally {
-        setLoading(false)
-      }
-    }
     load()
+    const t = setInterval(load, 30000)
+    window.addEventListener('focus', load)
+    return () => { clearInterval(t); window.removeEventListener('focus', load) }
   }, [])
 
-  const yearLabel = (y) => yearName(null, y) || '—'
+  const g = useMemo(() => {
+    const now = new Date()
+    const by = (st) => orders.filter(o => o.status === st)
+    const soonest = (a, b) => new Date(a.loan_date || a.requested_at) - new Date(b.loan_date || b.requested_at)
+    const out = by('checked_out')
+    const overdue = out.filter(o => o.due_date && new Date(o.due_date) < now)
+      .sort((a, b) => new Date(a.due_date) - new Date(b.due_date))
+    return {
+      pending: by('pending').sort(soonest),
+      ready: by('ready').sort(soonest),
+      out,
+      overdue,
+      returned: by('returned'),
+      pickupsToday: orders.filter(o => ['pending', 'ready'].includes(o.status) && o.loan_date && isToday(new Date(o.loan_date))),
+      returnsToday: out.filter(o => o.due_date && isToday(new Date(o.due_date))),
+    }
+  }, [orders])
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="spinner" />
-      </div>
-    )
-  }
+  const open = (o) => navigate(`/manager/orders/${o.id}`)
+  const goTab = (t) => navigate(`/manager/orders?tab=${encodeURIComponent(t)}`)
+
+  if (loading) return <div className="flex items-center justify-center h-64"><div className="spinner" /></div>
 
   return (
-    <div className="space-y-6" dir="rtl">
-      {/* Page header */}
-      <div>
-        <h1 className="text-2xl font-extrabold text-slate-800">לוח בקרה</h1>
-        <p className="text-slate-500 text-sm mt-1">סקירה כללית של מצב המחסן</p>
-      </div>
-
-      {/* Stats grid */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-        <StatCard
-          icon="📦"
-          label='סה"כ פריטי ציוד'
-          value={stats?.total_equipment ?? 0}
-          color="bg-blue-50"
-          onClick={() => navigate('/manager/equipment')}
-        />
-        <StatCard
-          icon="🎒"
-          label="ערכות פעילות"
-          value={stats?.active_kits ?? 0}
-          color="bg-purple-50"
-          onClick={() => navigate('/manager/kits')}
-        />
-        <StatCard
-          icon="📋"
-          label="השאלות פתוחות"
-          value={stats?.open_loans ?? 0}
-          color="bg-amber-50"
-          onClick={() => navigate('/manager/orders')}
-        />
-        <StatCard
-          icon="⏳"
-          label="בקשות ממתינות"
-          value={stats?.pending_requests ?? 0}
-          color="bg-red-50"
-          onClick={() => navigate('/manager/orders')}
-        />
-        <StatCard
-          icon="⚠️"
-          label="באיחור"
-          value={stats?.overdue_loans ?? 0}
-          color="bg-rose-100"
-          onClick={() => navigate('/manager/orders?tab=overdue')}
-        />
-      </div>
-
-      {/* Quick actions row */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <button
-          onClick={() => navigate('/manager/equipment')}
-          className="bg-white hover:bg-blue-50 border-2 border-dashed border-blue-200 rounded-xl p-4 flex items-center gap-3 transition-all text-right"
-        >
-          <span className="text-2xl">➕</span>
-          <div>
-            <div className="font-bold text-slate-800 text-sm">הוסף ציוד</div>
-            <div className="text-xs text-slate-500">פריט חדש למחסן</div>
-          </div>
-        </button>
-        <button
-          onClick={() => navigate('/manager/kits')}
-          className="bg-white hover:bg-purple-50 border-2 border-dashed border-purple-200 rounded-xl p-4 flex items-center gap-3 transition-all text-right"
-        >
-          <span className="text-2xl">🎒</span>
-          <div>
-            <div className="font-bold text-slate-800 text-sm">בנה ערכה</div>
-            <div className="text-xs text-slate-500">צרף פריטים לערכה</div>
-          </div>
-        </button>
-        <button
-          onClick={() => navigate('/manager/students')}
-          className="bg-white hover:bg-green-50 border-2 border-dashed border-green-200 rounded-xl p-4 flex items-center gap-3 transition-all text-right"
-        >
-          <span className="text-2xl">👥</span>
-          <div>
-            <div className="font-bold text-slate-800 text-sm">סטודנטים</div>
-            <div className="text-xs text-slate-500">הוסף וערוך משתמשים</div>
-          </div>
-        </button>
-        <button
-          onClick={() => navigate('/manager/orders')}
-          className="bg-white hover:bg-amber-50 border-2 border-dashed border-amber-200 rounded-xl p-4 flex items-center gap-3 transition-all text-right"
-        >
-          <span className="text-2xl">📋</span>
-          <div>
-            <div className="font-bold text-slate-800 text-sm">הזמנות</div>
-            <div className="text-xs text-slate-500">בקשות לטיפול</div>
-          </div>
-        </button>
-      </div>
-
-      {/* Pending requests */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-100">
-        <div className="flex items-center justify-between p-6 border-b border-slate-100">
-          <div>
-            <h2 className="text-lg font-bold text-slate-800">בקשות ממתינות לאישור</h2>
-            <p className="text-xs text-slate-500 mt-0.5">בקשות ההשאלה האחרונות שממתינות לטיפול</p>
-          </div>
-          <button
-            onClick={() => navigate('/manager/orders')}
-            className="text-sm text-primary-600 hover:text-primary-700 font-medium"
-          >
-            הצג הכל ←
-          </button>
+    <div className="space-y-5" dir="rtl">
+      <div className="flex items-end justify-between flex-wrap gap-2">
+        <div>
+          <h1 className="text-2xl font-extrabold text-slate-800">לוח בקרה</h1>
+          <p className="text-slate-500 text-sm mt-1">מה מחכה לטיפול במחסן</p>
         </div>
-
-        {pendingLoans.length === 0 ? (
-          <div className="p-12 text-center">
-            <div className="text-5xl mb-3">✅</div>
-            <p className="text-slate-500 font-medium">אין בקשות ממתינות</p>
-            <p className="text-slate-400 text-sm">כל הבקשות טופלו</p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr className="bg-slate-50">
-                  <th className="text-right text-xs font-semibold text-slate-500 px-6 py-3">סטודנט</th>
-                  <th className="text-right text-xs font-semibold text-slate-500 px-4 py-3">שנה</th>
-                  <th className="text-right text-xs font-semibold text-slate-500 px-4 py-3">פריטים</th>
-                  <th className="text-right text-xs font-semibold text-slate-500 px-4 py-3">תאריך בקשה</th>
-                  <th className="text-right text-xs font-semibold text-slate-500 px-4 py-3">סטטוס</th>
-                  <th className="text-right text-xs font-semibold text-slate-500 px-4 py-3">פעולה</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-50">
-                {pendingLoans.map((order) => (
-                  <tr key={order.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-6 py-4">
-                      <p className="font-medium text-slate-800 text-sm">{order.student?.name}</p>
-                      <p className="text-xs text-slate-400">{order.student?.email}</p>
-                    </td>
-                    <td className="px-4 py-4 text-sm text-slate-600">{yearLabel(order.student?.year)}</td>
-                    <td className="px-4 py-4 text-sm text-slate-700 font-medium">
-                      הזמנה #{order.id} — {order.item_count} פריטים
-                    </td>
-                    <td className="px-4 py-4 text-sm text-slate-500">
-                      {order.requested_at ? format(new Date(order.requested_at), 'dd/MM/yyyy') : '-'}
-                    </td>
-                    <td className="px-4 py-4"><StatusBadge status={order.status} /></td>
-                    <td className="px-4 py-4">
-                      <button
-                        onClick={() => navigate(`/manager/orders/${order.id}`)}
-                        className="text-xs bg-primary-50 text-primary-700 hover:bg-primary-100 px-3 py-1.5 rounded-lg font-medium transition-all"
-                      >
-                        טפל
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        {updated && <span className="text-[11px] text-slate-400">עודכן {format(updated, 'HH:mm')} · מתעדכן לבד</span>}
       </div>
 
-      {/* Insights row */}
-      {report && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          {/* Most requested kits */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-base font-bold text-slate-800">🔥 ערכות מבוקשות</h2>
-              <span className="text-xs text-slate-400">Top 5</span>
-            </div>
-            {report.most_requested_kits.length === 0 ? (
-              <p className="text-sm text-slate-400 text-center py-4">אין נתונים עדיין</p>
-            ) : (
-              <ul className="space-y-2">
-                {report.most_requested_kits.map((k, i) => {
-                  const max = report.most_requested_kits[0].count || 1
-                  const pct = (k.count / max) * 100
-                  return (
-                    <li key={k.id} className="space-y-1">
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-slate-700 font-medium truncate flex-1">{i + 1}. {k.name}</span>
-                        <span className="text-xs font-bold text-primary-600">{k.count}</span>
-                      </div>
-                      <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                        <div className="h-full bg-primary-500 rounded-full" style={{ width: `${pct}%` }} />
-                      </div>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </div>
+      {/* המספרים החשובים */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Card label="ממתינות לטיפול" hint="הזמנות חדשות שצריך להכין" value={g.pending.length} tone="sky" onClick={() => goTab('pending')} />
+        <Card label="מוכנות לאיסוף" hint="מחכות שהסטודנט יגיע" value={g.ready.length} tone="blue" onClick={() => goTab('ready,checked_out')} />
+        <Card label="ציוד בחוץ" hint="הזמנות פתוחות אצל סטודנטים" value={g.out.length} tone="orange" onClick={() => goTab('ready,checked_out')} />
+        <Card label="באיחור" hint="לא הוחזרו בזמן" value={g.overdue.length} tone="rose" onClick={() => goTab('ready,checked_out')} />
+      </div>
 
-          {/* On-time return rate + 30-day count */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5">
-            <h2 className="text-base font-bold text-slate-800 mb-3">📈 מדדים</h2>
-            <div className="space-y-4">
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-sm text-slate-600">החזרות בזמן</span>
-                  <span className="text-sm font-bold text-slate-800">
-                    {report.on_time_return_rate !== null
-                      ? `${Math.round(report.on_time_return_rate)}%`
-                      : '—'}
-                  </span>
-                </div>
-                <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full ${
-                      (report.on_time_return_rate || 0) >= 80 ? 'bg-green-500' :
-                      (report.on_time_return_rate || 0) >= 50 ? 'bg-amber-500' : 'bg-rose-500'
-                    }`}
-                    style={{ width: `${report.on_time_return_rate || 0}%` }}
-                  />
-                </div>
-                <p className="text-xs text-slate-400 mt-1">
-                  {report.on_time_returned}/{report.total_returned} השאלות הוחזרו בזמן
-                </p>
-              </div>
-              <div className="bg-slate-50 rounded-xl p-3">
-                <p className="text-xs text-slate-500 font-medium">השאלות ב-30 הימים האחרונים</p>
-                <p className="text-2xl font-extrabold text-slate-800 mt-1">{report.loans_last_30_days}</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Most active students */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-base font-bold text-slate-800">⭐ סטודנטים פעילים</h2>
-              <span className="text-xs text-slate-400">Top 5</span>
-            </div>
-            {report.most_active_students.length === 0 ? (
-              <p className="text-sm text-slate-400 text-center py-4">אין נתונים עדיין</p>
-            ) : (
-              <ul className="space-y-2.5">
-                {report.most_active_students.map((s, i) => (
-                  <li key={s.id} className="flex items-center justify-between text-sm">
-                    <span className="text-slate-700 font-medium">{i + 1}. {s.name}</span>
-                    <span className="text-xs font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-lg">
-                      {s.count} השאלות
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+      {/* היום */}
+      <div className="grid grid-cols-2 gap-3">
+        <div className="bg-white rounded-xl border border-slate-100 px-4 py-3 flex items-center justify-between">
+          <span className="text-sm font-bold text-slate-700">איסופים היום</span>
+          <span className="text-2xl font-extrabold text-blue-700">{g.pickupsToday.length}</span>
         </div>
+        <div className="bg-white rounded-xl border border-slate-100 px-4 py-3 flex items-center justify-between">
+          <span className="text-sm font-bold text-slate-700">החזרות היום</span>
+          <span className="text-2xl font-extrabold text-emerald-700">{g.returnsToday.length}</span>
+        </div>
+      </div>
+
+      {g.overdue.length > 0 && (
+        <Section title="⚠️ באיחור — לא הוחזרו" count={g.overdue.length} tone="rose">
+          {g.overdue.map(o => <OrderRow key={o.id} o={o} onOpen={() => open(o)}
+            note={`איחור ${Math.max(1, Math.ceil((new Date() - new Date(o.due_date)) / 86400000))} ימים`} noteTone="rose" />)}
+        </Section>
       )}
 
-      {/* Recent activity */}
-      {activity.length > 0 && (
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-base font-bold text-slate-800">📜 פעולות אחרונות</h2>
-            <span className="text-xs text-slate-400">{activity.length} פעולות</span>
-          </div>
-          <ul className="space-y-2">
-            {activity.map(a => (
-              <li key={a.id} className="flex items-start gap-3 py-1.5 border-b border-slate-50 last:border-b-0">
-                <span className="text-lg flex-shrink-0">
-                  {a.action.startsWith('loan.approved') ? '✓' :
-                   a.action.startsWith('loan.rejected') ? '✕' :
-                   a.action.startsWith('loan.returned') ? '📦' :
-                   a.action.startsWith('loan.requested') ? '📝' :
-                   a.action.startsWith('loan.cancelled') ? '⊘' :
-                   a.action.startsWith('equipment.created') ? '➕' :
-                   a.action.startsWith('equipment.deactivated') ? '🗑️' : '•'}
-                </span>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm text-slate-700">{a.description}</p>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    {format(new Date(a.created_at), 'dd/MM HH:mm')}
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <Section title="ממתינות לטיפול" count={g.pending.length} tone="sky" empty="אין הזמנות חדשות ✓">
+        {g.pending.map(o => <OrderRow key={o.id} o={o} onOpen={() => open(o)}
+          note={o.loan_date ? `איסוף ${dayLabel(o.loan_date)}` : 'בלי תאריך'}
+          noteTone={o.loan_date && (isToday(new Date(o.loan_date)) || new Date(o.loan_date) < new Date()) ? 'amber' : 'slate'} />)}
+      </Section>
 
-      {/* Quick links */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {[
-          { icon: '📦', title: 'ניהול ציוד', desc: 'הוסף או ערוך פריטי ציוד', path: '/manager/equipment', color: 'text-blue-600 bg-blue-50' },
-          { icon: '🎒', title: 'ניהול ערכות', desc: 'הגדר ערכות והרשאות שנה', path: '/manager/kits', color: 'text-purple-600 bg-purple-50' },
-          { icon: '👥', title: 'ניהול סטודנטים', desc: 'הוסף או ערוך פרטי סטודנטים', path: '/manager/students', color: 'text-green-600 bg-green-50' },
-        ].map((item) => (
-          <button
-            key={item.path}
-            onClick={() => navigate(item.path)}
-            className="bg-white rounded-2xl p-5 shadow-sm border border-slate-100 text-right hover:shadow-md transition-all card-hover flex items-center gap-4"
-          >
-            <div className={`w-12 h-12 rounded-xl flex items-center justify-center text-2xl flex-shrink-0 ${item.color}`}>
-              {item.icon}
-            </div>
-            <div>
-              <p className="font-bold text-slate-800">{item.title}</p>
-              <p className="text-xs text-slate-500 mt-0.5">{item.desc}</p>
-            </div>
-          </button>
-        ))}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <Section title="מוכנות לאיסוף" count={g.ready.length} tone="blue" empty="אין הזמנות שמחכות לאיסוף">
+          {g.ready.map(o => <OrderRow key={o.id} o={o} onOpen={() => open(o)} note={o.loan_date ? `איסוף ${dayLabel(o.loan_date)}` : ''} noteTone="blue" />)}
+        </Section>
+        <Section title="חוזרות היום" count={g.returnsToday.length} tone="orange" empty="אין החזרות מתוכננות להיום">
+          {g.returnsToday.map(o => <OrderRow key={o.id} o={o} onOpen={() => open(o)} />)}
+        </Section>
       </div>
+
+      {g.returned.length > 0 && (
+        <Section title="חזרו — לבדיקה וסגירה" count={g.returned.length}>
+          {g.returned.map(o => <OrderRow key={o.id} o={o} onOpen={() => open(o)} />)}
+        </Section>
+      )}
     </div>
   )
 }

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { summaryText } from '../../components/OrderSummary'
 import { useStudyYears, yearName, parseYears } from '../../lib/years'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../../contexts/AuthContext'
@@ -128,7 +129,7 @@ export default function StudentDashboard() {
               <Link key={o.id} to={`/student/orders/${o.id}`}
                 className="flex items-center justify-between px-5 py-4 hover:bg-slate-50">
                 <div>
-                  <p className="font-medium text-slate-800 text-sm">הזמנה #{o.id} — {o.item_count} פריטים</p>
+                  <p className="font-medium text-slate-800 text-sm">הזמנה #{o.id} — {summaryText(o)}</p>
                   <p className="text-xs text-slate-400 mt-0.5">
                     {fmtDate(o.requested_at)}
                     {o.due_date && ['ready','checked_out'].includes(o.status) && ` · יעד החזרה: ${fmtDate(o.due_date)}`}
